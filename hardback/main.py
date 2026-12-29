@@ -13,7 +13,8 @@ def main(files):
     desc = dataclass.Hardback()
     for f in files:
         if pathlib.Path(f).suffix in _DATA_SUFFIXES:
-            serialize.unserialize(f, desc)
+            with open(f, encoding="utf-8") as config:
+                serialize.unserialize(yaml.safe_load(config), desc)
         else:
             desc.sources.append(f)
 
@@ -22,6 +23,8 @@ def main(files):
     print(yaml.dump(serialize.serialize(hb.desc)))
 
     for hc in cursor.HardbackCursor(hb):
+        if desc.book.thumbnail_pages and (path := desc.book.thumbnail(hc.source)):
+            hb.book.toc.append(sections.thumbnail(hc, path))
         hb.book.toc.extend((sections.metadata(hc), sections.qr(hc)))
 
     hb.add_items(*hb.book.toc)
