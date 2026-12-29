@@ -44,22 +44,23 @@ class Cover:
 
         if self.title:
             font = self.font.create()
-            width, height = font.getsize(self.title)
-            x = (self.size[0] - width) // 2
+            left, _, right, bottom = font.getbbox(self.title)
+            x = (self.size[0] - (right - left)) // 2
 
             def run(y):
                 draw.text((x, y), text=self.title, font=font, fill="black")
 
-            items.append((run, height))
+            items.append((run, bottom))
 
         if self.image:
-            cimage = Image.open(self.image)
-            ratio = (self.size[0] - 2 * self.margin[0]) / cimage.size[0]
-            new_size = [round(ratio * i) for i in cimage.size]
-            cimage = cimage.resize(new_size, Image.BOX)
+            with Image.open(self.image) as source:
+                ratio = (self.size[0] - 2 * self.margin[0]) / source.width
+                new_size = [round(ratio * i) for i in source.size]
+                # Expand palette transparency before resampling the image.
+                cimage = source.convert("RGBA").resize(new_size, Image.BOX)
 
             def run(y):
-                image.paste(cimage, (self.margin[0], y))
+                image.paste(cimage, (self.margin[0], y), mask=cimage)
 
             items.append((run, new_size[1]))
 
