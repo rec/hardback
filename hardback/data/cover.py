@@ -1,8 +1,9 @@
+import math
+from io import BytesIO
 from pathlib import Path
-from typing import List
 
 from attr import Factory, dataclass
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 # TODO: this only works for MacOS
 DEFAULT_FONT = "/Library/Fonts/Arial.ttf"
@@ -36,6 +37,27 @@ class Cover:
     font: Font = Factory(Font)
     margin: list[int] = Factory(lambda: [75, 50])
     size: list[int] = Factory(lambda: [1600, 2560])
+
+    def render_matrix(self, paths):
+        image = Image.new("RGB", self.size, "white")
+        rows = math.ceil(math.sqrt(len(paths)))
+        columns = math.ceil(len(paths) / rows)
+        left, top = self.margin
+        width = (image.width - 2 * left) // columns
+        height = (image.height - 2 * top) // rows
+        gap = min(width, height) // 16
+        for index, path in enumerate(paths):
+            row, column = divmod(index, columns)
+            count = min(columns, len(paths) - row * columns)
+            tile = thumbnail_image(path)
+            scale = min((width - gap) / tile.width, (height - gap) / tile.height)
+            size = tuple(max(1, round(side * scale)) for side in tile.size)
+            tile = tile.resize(size, Image.Resampling.LANCZOS)
+            x = (image.width - count * width) // 2 + column * width
+            x += (width - tile.width) // 2
+            y = top + row * height + (height - tile.height) // 2
+            image.paste(tile, (x, y), mask=tile)
+        return image
 
     def render(self):
         image = Image.new("RGB", self.size, "white")
@@ -73,6 +95,18 @@ class Cover:
                 y += height + spacing
 
         return image
+
+
+def thumbnail_image(path):
+    with Image.open(path) as source:
+        # Apply the camera orientation and expand palette alpha before resizing.
+        return ImageOps.exif_transpose(source).convert("RGBA")
+
+
+def png_bytes(image):
+    data = BytesIO()
+    image.save(data, format="PNG")
+    return data.getvalue()
 
 
 # See https://blog.reedsy.com/book-cover-dimensions/

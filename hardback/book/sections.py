@@ -1,11 +1,40 @@
+from html import escape
 from pathlib import Path
 
 from ebooklib import epub
 
+from ..data.cover import Cover, png_bytes, thumbnail_image
 from ..qr import qr_table
 from ..util import chunk_sequence
 from .chunk_writer import write_chunks
 from .metadata import format as metadata_format
+
+
+def thumbnail(hc, path):
+    name = Path(hc.source).name
+    caption = escape(name)
+    filename = f"thumbnail-{hc.index}.png"
+    image = thumbnail_image(path)
+    image.thumbnail(Cover().size)
+    hc.hardback.add_items(
+        epub.EpubImage(
+            file_name=filename, media_type="image/png", content=png_bytes(image)
+        )
+    )
+    return epub.EpubHtml(
+        title=f"Thumbnail {name}",
+        file_name=f"thumbnail-{hc.index}.xhtml",
+        content=(
+            '<div style="text-align: center; page-break-inside: avoid; height: 90vh; '
+            "display: flex; flex-direction: column; align-items: center; "
+            'justify-content: center;">'
+            f'<img src="{filename}" alt="{caption}" style="max-width: 100%; '
+            'max-height: 72vh; min-height: 0; object-fit: contain;" />'
+            '<p style="margin: 1em 0 0; max-width: 100%; flex-shrink: 0; '
+            'overflow-wrap: anywhere; word-break: break-word;">'
+            f"{caption}</p></div>"
+        ),
+    )
 
 
 def chapter(hc):

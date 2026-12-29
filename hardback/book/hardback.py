@@ -31,7 +31,7 @@ class Hardback:
 
         self.book = epub.EpubBook()
 
-        desc.book.apply(self.book)
+        desc.book.apply(self.book, desc.sources)
         self.book.default_css = make_css("default")
         self.add_items(self.book.default_css)
         self.bar = ElapsedBar(max=total_blocks, enable=desc.progress_bar)
@@ -43,4 +43,9 @@ class Hardback:
     def write(self):
         self.add_items(epub.EpubNcx(), epub.EpubNav(), make_css("nav"))
         self.book.spine = ["nav"] + self.book.toc
+        if self.desc.book.cover_matrix and not self.desc.book.cover:
+            cover = self.book.get_item_with_id("cover")
+            if cover:
+                cover.is_linear = True
+                self.book.spine.insert(0, cover)
         epub.write_epub(self.desc.outfile, self.book, **self.desc.options)

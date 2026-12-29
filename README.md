@@ -37,6 +37,35 @@ candidate in Python.
 Update: EBookLib is fairly gnarly, but the underlying format is just
 XHTML, so I\'m having reasonable success getting output.
 
+## Thumbnails
+
+To add a preview before each source or collect the previews on the cover,
+save a file such as `book.yml` and run `python -m hardback.main book.yml`
+from the project root:
+
+```yaml
+sources:
+  - test/hardback/book/data1.txt
+  - test/hardback/book/data2.txt
+  - test/hardback/data/psych.png
+outfile: example.epub
+book:
+  thumbnails:
+    test/hardback/book/data1.txt: test/hardback/data/laser.png
+    test/hardback/book/data2.txt: test/hardback/data/illuminati.png
+  thumbnail_pages: true
+  cover_matrix: true
+```
+
+Use the same paths as in `sources` for the keys in `thumbnails`. Paths are
+relative to the working directory. JPEG and PNG sources default to their
+own images. Other sources without a thumbnail are skipped for previews.
+Only files in `sources` are encoded as QR codes.
+
+Both options default to `false` and work independently. Thumbnail pages
+appear before the corresponding metadata and QR codes. The matrix follows
+source order. An explicit `book.cover` takes precedence over the matrix.
+
 ## The data format within the book is QR code
 
 QR codes will be used to store the data in 1k blocks - again, QR is the
