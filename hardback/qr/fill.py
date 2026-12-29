@@ -7,14 +7,14 @@ def fill_qr(qr):
             if qr.chunk_size <= qr.max_chunk_size:
                 return
         raise ValueError(
-            "Not enough space for chunk: %d < %d" % (qr.chunk_size, qr.max_chunk_size)
+            "Not enough space for chunk: %d > %d" % (qr.chunk_size, qr.max_chunk_size)
         )
 
     def fill_version():
         err = qr.error
         qr.error = qr.error or Default.error
 
-        for qr.version in range(1, MAX_VERSION):
+        for qr.version in range(1, MAX_VERSION + 1):
             if qr.chunk_size <= qr.max_chunk_size:
                 return True
         qr.error = err
