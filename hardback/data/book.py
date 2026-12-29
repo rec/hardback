@@ -1,3 +1,5 @@
+import io
+import re
 from pathlib import Path
 
 from attr import Factory, dataclass
@@ -30,11 +32,7 @@ class Book:
         for a in self.authors:
             ebook.add_author(a)
 
-        if self.cover:
-            with open(self.cover, "rb") as fp:
-                filename = "cover_" + Path(self.cover).name
-                ebook.set_cover(filename, fp.read())
-        elif self.cover_matrix:
+        if self.cover_matrix and not self.cover:
             paths = [path for source in sources if (path := self.thumbnail(source))]
             if paths:
                 matrix = Cover().render_matrix(paths)
@@ -45,11 +43,32 @@ class Book:
                     b"</div>",
                 )
                 ebook.set_cover("cover_matrix.png", png_bytes(matrix))
+        elif self.cover or self.title:
+            # fill() derives an unset title from the first source name.
+            # With only that automatic title, embed a chosen cover
+            # unchanged (upstream thumbnail behaviour); an explicitly
+            # set title is rendered onto the cover image (#23).
+            auto_title = ""
+            if sources:
+                auto_title = Path(sources[0]).name
+                if len(sources) > 1:
+                    auto_title += ", ..."
+            if self.cover and self.title == auto_title:
+                with open(self.cover, "rb") as fp:
+                    ebook.set_cover("cover_" + Path(self.cover).name, fp.read())
+            else:
+                image_path = str(self.cover) if self.cover else ""
+                rendered = Cover(title=self.title, image=image_path).render()
+                buffer = io.BytesIO()
+                rendered.save(buffer, format="PNG")
+                raw_stem = Path(image_path).stem if image_path else "book"
+                stem = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_stem).strip(".") or "book"
+                ebook.set_cover(f"cover_{stem}.png", buffer.getvalue())
 
     def fill(self, sources):
         if not self.cover and not self.cover_matrix:
-            p = [i for i in sources if Path(i).suffix in SUFFIXES]
-            self.cover = p and p[0]
+            p = [str(i) for i in sources if Path(i).suffix.lower() in SUFFIXES]
+            self.cover = p[0] if p else ""
 
         head = Path(sources[0])
         if not self.title:
