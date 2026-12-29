@@ -6,7 +6,7 @@ HASHER = hashlib.sha256
 
 
 def hash_digest(items, hasher=HASHER):
-    h = HASHER()
+    h = hasher()
     for i in items:
         h.update(i)
     return h

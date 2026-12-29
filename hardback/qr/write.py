@@ -1,11 +1,11 @@
-import struct
-
 import segno
 
 
 def write(qr, out, index, document, block):
     document = document[: qr.document_bytes]
-    index = struct.pack(">q", index)[: qr.index_bytes]
+    index = (
+        index.to_bytes(qr.index_bytes, "big", signed=True) if qr.index_bytes else b""
+    )
     data = index + document + block
 
     def write(fp):

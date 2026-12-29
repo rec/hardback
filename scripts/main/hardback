@@ -2,6 +2,6 @@
 
 import sys
 
-from hardback.hardback import hardback
+from hardback.main import main
 
-hardback(*sys.argv[1:])
+main(sys.argv[1:])

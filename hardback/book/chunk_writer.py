@@ -1,5 +1,4 @@
 import itertools
-import math
 import os
 
 import yaml
@@ -10,7 +9,7 @@ from ..util import files
 
 def write_chunks(hc):
     desc = hc.hardback.desc
-    digits = math.ceil(math.log(hc.metadata["block"]["count"], 16))
+    digits = max(1, len(f"{hc.metadata['block']['count']:x}"))
     os.makedirs(desc.qr_image_dir, exist_ok=True)
     suffix = desc.qr.SUFFIX
     file_format = os.path.join(desc.qr_image_dir, f"{hc.index}-%0{digits}x{suffix}")

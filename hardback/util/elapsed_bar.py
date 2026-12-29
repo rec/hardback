@@ -17,7 +17,7 @@ class ElapsedBar(ChargingBar):
         self.__index += 1
         elapsed = datetime.datetime.now() - self.__start_time
         time_per_item = elapsed / self.__index
-        remaining_items = 1 + (self.max - self.__index)
+        remaining_items = max(0, self.max - self.__index)
         remaining = time_per_item * remaining_items
 
         def fmt(t):

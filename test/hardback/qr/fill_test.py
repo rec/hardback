@@ -57,7 +57,7 @@ class FillTest(unittest.TestCase):
             (1648, 2316, 40, "M"),
             (1258, 1648, 40, "Q"),
             (1204, 1258, 40, "H"),
-            (1258, 1124, 39, "L"),
+            (1124, 1204, 39, "H"),
         )
 
         for begin, end, version, error in ranges:
@@ -65,6 +65,16 @@ class FillTest(unittest.TestCase):
                 actual = fill_from(block_size=block_size)
                 expected = QR(version=version, error=error, block_size=block_size)
                 self.assertEqual(expected, actual)
+
+    def test_fill_version_reaches_version_40(self):
+        self.assertEqual(
+            QR(version=40, error="L", block_size=2937),
+            fill_from(block_size=2937, error="L"),
+        )
+        self.assertEqual(
+            QR(version=40, error="H", block_size=1204),
+            fill_from(block_size=1204, error="H"),
+        )
 
     def test_raises(self):
         fill_from()
@@ -74,8 +84,9 @@ class FillTest(unittest.TestCase):
         for v in range(0, fill.MAX_VERSION + 1):
             fill_from(version=v)
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as ctx:
             fill_from(block_size=2938)
+        self.assertIn(">", str(ctx.exception))
 
         fill_from(version=40, block_size=2937)
 

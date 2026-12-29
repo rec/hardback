@@ -1,7 +1,5 @@
 """Contains data classes that specify how a book is put together"""
 
-from typing import List
-
 from attr import Factory, dataclass
 
 from ..qr.qr import QR
