@@ -5,29 +5,30 @@ from pathlib import Path
 from attr import Factory, dataclass
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-# TODO: this only works for MacOS
-DEFAULT_FONT = "/Library/Fonts/Arial.ttf"
-
-
 @dataclass
 class Font:
     name: str = ""
     size: int = 0
 
     def create(self):
-        name = self.name or DEFAULT_FONT
-        suffix = Path(name).suffix
+        # No font means PIL's own font, which is available everywhere and
+        # needs no size. A named font has to exist on the machine, so a
+        # title renders on every platform, not only on macOS.
+        if not self.name:
+            return ImageFont.load_default()
+
+        suffix = Path(self.name).suffix
         if suffix == ".ttf":
             if not self.size:
                 raise ValueError("Size must be set for Truetype fonts")
-            return ImageFont.truetype(name, self.size)
+            return ImageFont.truetype(self.name, self.size)
 
         if suffix == ".pil":
             if self.size:
                 raise ValueError("Size cannot be set for Bitmap fonts")
-            return ImageFont.load(name)
+            return ImageFont.load(self.name)
 
-        raise ValueError(f"Do not understand font {name}")
+        raise ValueError(f"Do not understand font {self.name}")
 
 
 def _wrap_line(text, font, width):

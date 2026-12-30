@@ -10,7 +10,7 @@ from test.hardback import skip_tests
 BASE = Path(__file__).parent
 COVER_IMAGE = BASE / "laser.png"
 COVER_RESULT = BASE / "cover_result.png"
-COVER = Cover(title="Test", image=str(COVER_IMAGE), font=Font(size=100))
+COVER = Cover(title="Test", image=str(COVER_IMAGE))
 
 
 class CoverTest(unittest.TestCase):
@@ -70,6 +70,13 @@ class CoverTest(unittest.TestCase):
                 expected = ImageOps.invert(alpha.resize(size, Image.BOX)).convert("RGB")
                 actual = Cover(image=str(path), margin=[0, 0], size=list(size)).render()
                 self.assertEqual(actual.tobytes(), expected.tobytes())
+
+    def test_title_renders_with_the_default_font(self):
+        # A cover with no font set still renders its title: the default
+        # font works on every platform, not only on macOS (see #23).
+        cover = Cover(title="Test", size=[400, 600], margin=[50, 50])
+        ink = ImageOps.invert(cover.render())
+        self.assertIsNotNone(ink.getbbox())
 
     @skip_tests.travis
     def test_cover(self):
