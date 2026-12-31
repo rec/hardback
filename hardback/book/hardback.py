@@ -8,7 +8,7 @@ from ebooklib.book import EpubBook
 from ebooklib.items import EpubHtml, EpubNav, EpubNcx
 from ebooklib.toc import Section
 from ebooklib.writer import write_epub
-from progress.bar import Bar
+from tqdm import tqdm
 
 from ..data.spec import BookSpec
 from ..qr.qr_table import qr_table
@@ -53,13 +53,7 @@ def write_book(spec: BookSpec, *, overwrite: bool = False) -> Path:
 
         total = sum(1 + m.block.count for m in records)
         progress = (
-            Bar(
-                "Encoding",
-                max=total,
-                suffix="%(index)d/%(max)d %(elapsed_td)s elapsed, %(eta_td)s left",
-            )
-            if spec.progress_bar
-            else nullcontext()
+            tqdm(desc="Encoding", total=total) if spec.progress_bar else nullcontext()
         )
         labels = source_labels(spec.sources)
         with progress as bar, ExitStack() as readers:

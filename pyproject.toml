@@ -17,10 +17,10 @@ classifiers = [
 dependencies = [
     "ebooklib>=0.21",
     "pillow>=13",
-    "progress",
     "pydantic>=2.11",
     "pyyaml",
     "segno",
+    "tqdm",
     "tyro>=1.0.17",
     "zxing-cpp>=3.2.3",
 ]

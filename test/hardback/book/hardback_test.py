@@ -208,7 +208,7 @@ def test_spec_is_reusable_and_cli_agrees(tmp_path: Path) -> None:
     config = tmp_path / "config.json"
     config.write_text(before)
     other = tmp_path / "other.epub"
-    with patch("hardback.book.hardback.Bar") as bar:
+    with patch("hardback.book.hardback.tqdm") as bar:
         main([str(config), "--output", str(other)])
         bar.assert_not_called()
     assert list(epub_payloads(first)) == list(epub_payloads(other))
