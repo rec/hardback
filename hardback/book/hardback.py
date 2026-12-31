@@ -36,7 +36,7 @@ def write_book(spec: BookSpec, *, overwrite: bool = False) -> Path:
         )
         ebook = EpubBook()
         spec.book.apply(ebook, spec.sources, identifier)
-        style = ebook.add_item(make_css("default"))
+        style = ebook.add_item(make_css("default", spec.book.stylesheet))
         nav = EpubNav()
         nav.add_item(ebook.add_item(make_css("nav")))
         ebook.add_item(EpubNcx())
@@ -111,6 +111,8 @@ def estimate(spec: BookSpec) -> tuple[int, int]:
 
 def _check_inputs(spec: BookSpec, target: Path) -> None:
     paths = list(spec.sources)
+    if spec.book.stylesheet:
+        paths.append(Path(spec.book.stylesheet))
     if spec.book.cover:
         paths.append(Path(spec.book.cover))
     if spec.book.cover_matrix or spec.book.thumbnail_pages:

@@ -44,13 +44,15 @@ def test_replacement_does_not_follow_input_aliases(spec: BookSpec) -> None:
     assert spec.sources[0].read_bytes() == b"first"
 
 
-@pytest.mark.parametrize("role", ["cover", "thumbnail", "second source"])
+@pytest.mark.parametrize("role", ["cover", "stylesheet", "thumbnail", "second source"])
 def test_other_inputs_survive_even_with_overwrite(spec: BookSpec, role: str) -> None:
     target = spec.destination
     target.write_bytes(b"keep")
     sources = list(spec.sources)
     if role == "cover":
         book = Book(cover=str(target))
+    elif role == "stylesheet":
+        book = Book(stylesheet=str(target))
     elif role == "thumbnail":
         book = Book(thumbnails={str(sources[0]): str(target)})
     else:

@@ -43,7 +43,7 @@ uv run --no-sync hardback notes.txt photo.jpg --output album.epub
 
 The writer refuses to replace an existing file unless you specify
 `--overwrite`. Even then you can't write over a source, specification,
-cover or thumbnail. The book is written to a temporary file beside the
+cover, thumbnail or stylesheet. The book is written to a temporary file beside the
 destination and checked before it takes its final name. Creating a new
 file without overwriting requires a filesystem that supports hard links.
 
@@ -97,6 +97,9 @@ with `--source`. The command-line `--output` takes precedence over `outfile`.
   `book.identifier` set the EPUB metadata. A chosen `book.cover` takes
   precedence over the matrix. An explicit title is drawn on ordinary covers.
   Both preview options default to false.
+* Set `book.stylesheet` to a CSS file to replace the bundled stylesheet
+  for metadata pages. The path is relative to the working directory.
+  Navigation and QR pages keep their own styles.
 * `dimensions` gives the number of columns and rows, by default `[5, 7]`.
   Use positive integers with at most 256 cells per grid.
 * `qr.version`, `qr.error` and `qr.block_size` default together to 36,

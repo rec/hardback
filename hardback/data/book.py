@@ -16,6 +16,7 @@ class Book(BaseModel, frozen=True, extra="forbid"):
     thumbnails: dict[str, str] = Field(default_factory=dict)
     thumbnail_pages: bool = False
     cover_matrix: bool = False
+    stylesheet: str = ""
 
     @field_validator("thumbnails")
     @classmethod
