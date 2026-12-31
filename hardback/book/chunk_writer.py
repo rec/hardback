@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ebooklib.book import EpubBook
 from ebooklib.items import EpubImage
-from progress.bar import Bar
+from tqdm import tqdm
 
 from ..qr.qr import QR
 from ..qr.write import png_bytes
@@ -21,7 +21,7 @@ class ChunkWriter:
         metadata: Metadata,
         qr: QR,
         directory: Path | None,
-        bar: Bar | None,
+        bar: tqdm | None,
     ) -> None:
         self.source = source
         self.metadata = metadata
@@ -67,8 +67,8 @@ class ChunkWriter:
             with (self.directory / name).open("xb") as stream:
                 stream.write(image)
         if self.bar is not None:
-            self.bar.message = name
-            self.bar.next()
+            self.bar.set_description(f"Encoding {name}", refresh=False)
+            self.bar.update(1)
         self._next_index += 1
         return image
 

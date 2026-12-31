@@ -236,9 +236,19 @@ def test_interleaved_writers_isolate_images(spec: BookSpec, tmp_path: Path) -> N
         assert result[0].read_bytes() == job.sources[0].read_bytes()
 
 
+def test_progress_labels_and_counts_rendered_images(
+    spec: BookSpec, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_book(spec)
+    output = capsys.readouterr().err
+    assert "Encoding 0-1.png" in output
+    assert "2/2" in output
+    assert output.endswith("\n")
+
+
 def test_progress_finishes_on_encoding_error(spec: BookSpec) -> None:
     with (
-        patch("hardback.book.hardback.Bar") as bar,
+        patch("hardback.book.hardback.tqdm") as bar,
         patch("hardback.book.chunk_writer.png_bytes", side_effect=ValueError("broken")),
     ):
         with pytest.raises(ValueError, match="broken"):
