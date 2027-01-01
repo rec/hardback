@@ -1,5 +1,66 @@
 # Hardback issues
 
+## Implementation and verification
+
+The [README](../README.md) describes the current commands and format.
+The numbered review below records the problems in the original writer.
+Keep it as a reference for the failure cases.
+
+* **1–3.** `write_book` protects inputs and publishes a checked ZIP
+  from a temporary file in the destination directory. The default uses
+  an atomic hard link. With explicit replacement, the last successful
+  writer wins. Each job keeps any requested PNGs in its own directory.
+  [Safety tests](../test/hardback/book/safety_test.py) interleave writers,
+  change files between reads and simulate failed or incomplete writes.
+* **4–6.** The writer verifies the second pass and prints recovery
+  instructions with both header widths. The reader checks the manifest,
+  blocks, length and digest. [Recovery tests](../test/hardback/recover_test.py)
+  include the 2019 EPUB. [Writer tests](../test/hardback/book/hardback_test.py)
+  include a binary round trip through two simulated scan images.
+* **7.** Pydantic validates settings. The writer checks signed indices
+  and encoded metadata sizes before generating QR images. The default
+  header and YAML keys remain unchanged. The new Python entry point is
+  `write_book(BookSpec(...))`. The old mutable builder and cursor are gone.
+* **Packaging and checks.** The installed distribution includes both
+  stylesheets. The locked environment requires Python 3.11 or later and
+  Pillow 13, the first patched release for all four critical alerts
+  identified in the review. The dependency list can still change as
+  [Dependabot](https://github.com/rec/hardback/security/dependabot)
+  publishes new findings.
+
+### Checks for a checkout
+
+Run these commands from the repository root. The last check uses
+the minimum version in `.python-version` and may rewrite files.
+
+```sh
+uv sync --locked --no-editable
+uv run --no-sync coverage run -m pytest
+uv run --no-sync coverage report
+uv run --no-sync ruff check hardback test
+uv run --no-sync ruff format --check hardback test
+uv run --no-sync ty check hardback
+uv run --no-sync find hardback test -name '*.py' -exec pyupgrade --py311-plus {} +
+```
+
+### Limits to check on real jobs
+
+* Print two or more grids on the intended paper and check the margins,
+  row breaks and white borders. Scan each page and compare every
+  recovered file with its source. Automated tests use digital images.
+* `--estimate` reports grids and symbol counts. EBookLib still holds
+  all the PNGs in memory. On macOS, running the two-grid scan test alone
+  under `/usr/bin/time -l` used about 95 MiB peak resident memory,
+  including pytest and the simulated scans. This small case does not
+  predict the maximum book size. Measure the intended workload before
+  deciding whether to split it.
+* Recovery verifies all inputs before publishing files, then publishes
+  each file separately. An I/O error partway through publication can
+  leave earlier verified files in the destination. Use a fresh directory
+  for a retry.
+
+## Original review of 591ccaa
+
 Hardback writes a file or a collection of files into an EPUB as printable
 QR codes. The test that matters most is whether someone with only the book
 can recover exactly the bytes we started with. Today we can lose the

@@ -1,47 +1,72 @@
 # 📓 `hardback`: hard-copy backup of digital data 📓
 
-Newest updates are
-[here](https://github.com/rec/hardback/blob/master/UPDATES.rst).
+Hardback turns files into an EPUB you can print. The book contains the
+original bytes as QR codes, together with the name, length and SHA-256
+digest of each file. You can get your files back from the EPUB, from
+scans of the printed pages or from the raw bytes read by a QR scanner.
 
-## In one sentence
+If you're going to depend on a paper copy, print and scan a sample on
+your own equipment first. Keep the originals until you've recovered all
+the files and compared them with the originals. A whole missing data
+block is enough to prevent recovery of a file.
 
-Archive a digital document as a hardcopy book that can then be turned
-back into the original document.
+## Try it with one file
 
-## High level picture
+Hardback requires Python 3.11 or later. From a checkout, install it with
+[uv](https://docs.astral.sh/uv/). These commands use a small text file
+that's already in the repository.
 
-There are only two parts to this project:
+```sh
+uv sync --locked --no-editable
+uv run --no-sync hardback test/hardback/book/data1.txt
+uv run --no-sync hardback-recover --epub data1.epub --output-dir restored
+uv run --no-sync python -m hardback.util.hasher test/hardback/book/data1.txt restored/data1.txt
+```
 
--   Writing the original document or book from a digital document
--   Reading the book back in
+You should have a book called `data1.epub` in the working directory and
+a copy of the input in `restored/data1.txt`. The two lines of hex digits
+should be identical. You can also try recovering the
+[example book from 2019](images/laser.epub).
 
-Writing is non-trivial, but there is a clear path to a good solution for
-that.
+Hardback uses zxing-cpp to read QR codes. If your Python and platform
+lack a matching wheel, installation needs a C++ build environment.
 
-But I really don\'t have any solid solution yet to reading, short of
-someone scanning each QR code individually.
+## Write a book
 
-Of course, that is a reasonable solution if you care about the data and
-don\'t mind paying someone to take the time.
+Give `hardback` one or more files. By default the first filename supplies
+the book's name, with the extension changed to `.epub`. Use `--output` to
+choose another path. The destination directory must already exist.
 
-## The book format is EPUB
+```sh
+uv run --no-sync hardback notes.txt photo.jpg --output album.epub
+```
 
-The output format will be EPUB, <https://en.wikipedia.org/wiki/EPUB>
--the only choice for an open-source book format, full-featured and
-universally accepted.
+The writer refuses to replace an existing file unless you specify
+`--overwrite`. Even then you can't write over a source, specification,
+cover or thumbnail. The book is written to a temporary file beside the
+destination and checked before it takes its final name. Creating a new
+file without overwriting requires a filesystem that supports hard links.
 
-I\'m using a Python library called EBookLib for this - I haven\'t looked
-into it thoroughly yet, but it seems well-received and there is no other
-candidate in Python.
+Use ordinary files and keep them stable while writing. Hardback checks
+that each file's encoded bytes match its original size and digest. If
+several files need to represent the same instant, make a snapshot first.
 
-Update: EBookLib is fairly gnarly, but the underlying format is just
-XHTML, so I\'m having reasonable success getting output.
+Try `--estimate` before printing a large archive. It counts QR symbols
+and grids without writing the book. Each source starts a new grid. There
+are also navigation, metadata and optional preview pages. At the default
+settings even 1 MiB takes over a thousand symbols. The writer holds the
+images in memory and the reader holds the recovered data until verification
+finishes. Split large collections into manageable books.
 
-## Thumbnails
+### Specifications
 
-To add a preview before each source or collect the previews on the cover,
-save a file such as `book.yml` and run `python -m hardback.main book.yml`
-from the project root:
+A positional file ending in `.json`, `.yaml` or `.yml` is a specification.
+To back up the file itself use `--source settings.json`. Repeat
+`--source` for more files, or list them under `sources` in a specification.
+
+Save the following as `book.yml` in the repository root and run
+`uv run --no-sync hardback book.yml`. You can still use
+`python -m hardback.main book.yml` in the installed environment.
 
 ```yaml
 sources:
@@ -57,120 +82,109 @@ book:
   cover_matrix: true
 ```
 
-Use the same paths as in `sources` for the keys in `thumbnails`. Paths are
-relative to the working directory. JPEG and PNG sources default to their
-own images. Other sources without a thumbnail are skipped for previews.
-Only files in `sources` are encoded as QR codes.
+Open `example.epub`. You should see a cover with three pictures and a
+preview before each source's metadata and codes. JPEG and PNG sources
+supply their own thumbnails by default. Other files without a thumbnail
+are skipped for previews. Only the files in `sources` are encoded.
 
-Both options default to `false` and work independently. Thumbnail pages
-appear before the corresponding metadata and QR codes. The matrix follows
-source order. An explicit `book.cover` takes precedence over the matrix.
+Paths are relative to the working directory. Specifications are read
+in order. Later settings replace earlier ones, including the whole
+`sources` list. Within `book` and `qr` you can replace individual fields.
+Positional source files follow the list from the spec, then files given
+with `--source`. The command-line `--output` takes precedence over `outfile`.
 
-## The data format within the book is QR code
+* `book.title`, `book.authors` (a list), `book.language` and
+  `book.identifier` set the EPUB metadata. A chosen `book.cover` takes
+  precedence over the matrix. An explicit title is drawn on ordinary covers.
+  Both preview options default to false.
+* `dimensions` gives the number of columns and rows, by default `[5, 7]`.
+  Use positive integers with at most 256 cells per grid.
+* `qr.version`, `qr.error` and `qr.block_size` default together to 36,
+  H and 1,024 bytes. Set only a block size to have Hardback choose a
+  version, or a version and correction level to use the available space.
+  The metadata must fit in a single block too.
+* `progress_bar: false` disables the progress display. To keep the QR
+  images, set `remove_image_files: false`. Each run gets a new directory
+  under `qr_image_dir` (default `.output`). Otherwise no PNGs go to disk.
+* `options` passes writer options to EBookLib. Write errors always propagate.
 
-QR codes will be used to store the data in 1k blocks - again, QR is the
-only reasonable choice for solving the problem of printable data.
+## Recover a book from paper
 
-A Python library called segno can write each one as a tiny PNG file
-about 2K in size. This is quite reasonable - it means that we can aim to
-create a book document that\'s less than three times the size of the
-original digital document. (Interestingly enough, SVG files were an
-order of magnitude larger -in some cases over one hundred times larger!)
+Before printing a whole book, inspect the print preview for clipped
+codes and rows split over pages. EPUB readers vary in their handling of
+table sizes and page breaks. Reduce the number of columns and rows if
+the codes are too small. Include the white border around each symbol.
 
-We\'ll be using QR code format 36, which holds up to 1,051 bytes at the
-highest error correction code level, \'H\'.
+Scan the QR pages as images. For instance, if you have two PNG scans,
+run the following from the directory containing them.
 
-The official list of all the QR code formats,
-<https://www.qrcode.com/en/about/version.html> is poorly organized -
-click on 31-40 and then scroll down.
-
-I\'m going to use that to hold 1024 bytes of target data with an index
-and a hash of the original document, totalling 1,048 bytes. (The extra 3
-bytes aren\'t entirely wasted - we get a tiny bit better error
-correction.)
-
-## Data layout
-
-The binary data is divided into 1K *chunks*. A chunk is written to a QR
-code as part of a *block*, which also contains an index and a hash of
-the original documet.
-
-The layout in bytes within the block is by default like this:
-
-``` text
-| index [8] | document[8] | chunk [up to 1024] |
+```sh
+uv run --no-sync hardback-recover --scans page1.png page2.png --output-dir restored
 ```
 
-but you can customize all these sizes.
+Use one image per scan. You can also use `--payloads block0.bin block1.bin`
+with one raw binary file per symbol. A scanner that converts everything
+to text can lose bytes. You can supply the scans in any order and repeat
+a page. Leave out pages containing only text or illustrations.
 
-There\'s no checksum or error correction for this block itself, as the
-QR code is already taking care of that for us.
+Hardback reports missing indices, conflicting blocks, incorrect lengths
+and digest mismatches. It verifies all the files it finds before writing
+any of them. A scan set can't tell you that an entire source is absent.
+Compare the recovered list with the table of contents.
 
-`hash` is the first 16 bytes of the 32-byte SHA256 hash of the entire
-document. `data` is one kilobyte from your target file.
+Only basenames are stored in the QR metadata. Two files called
+`notes.txt` become `notes.txt` and `notes (2).txt`. The reader refuses
+existing destinations. Separate EPUB chapters preserve identical copies.
+With loose scans or payloads, identical metadata records count as repeats.
+No directory structure is restored.
 
-`index` is an 8-byte signed integer - a number that can be positive,
-negative or zero, and that fits into 8 bytes (or equivalently 16 hex
-digits).
+## The bytes in a QR code
 
-If the index is zero or negative, then it is a metadata block.
+By default each symbol holds up to 1,040 bytes.
 
-The block with index zero always contains a JSON description of the
-original file with the fields `filename`, `timestamp`, `size` and
-`sha256`. If the original filename is too long (which would be about 900
-characters or so!), it is truncated from the left.
+| Offset | Bytes | Meaning |
+| --- | ---: | --- |
+| 0 | 8 | Signed big-endian index |
+| 8 | 8 | First eight bytes of the SHA-256 digest of the entire file |
+| 16 | Up to 1,024 | UTF-8 YAML metadata at index zero, file data at positive indices |
 
-Blocks with negative indexs are currently unspecified and reserved for
-future expansion or individuals to use. The first version of the
-software will only produce output with non-negative indexs.
+Group the symbols by digest prefix. Read index zero and discard identical
+repeats. Join the data blocks in order starting at one. The final block
+has no padding. Check the length and the full SHA-256 digest against the
+metadata. An empty file has only a metadata symbol.
 
-If `index` is positive, it\'s the index of a data block. This means that
-the first data block has `index` 1.
+The YAML contains `file_name`, `file_bytes`, `timestamp` (UTC),
+`sha256`, `dimensions`, `block` and `chunk`. The last two have `size` and
+`count` fields. A block holds file data. A chunk includes the header.
+The chunk count includes repeated metadata symbols, distributed across
+different cells to reduce the chance of losing every copy.
 
-Eight bytes allows us to generate 2 to the power of 63 blocks of 1K
-each, or about 9 zetabytes (which is 9,000,000,000,000 gigabytes) -
-roughly the entire size of all the world\'s data in 2019.
+If you change `qr.index_bytes` or `qr.document_bytes`, keep both values.
+They appear on the printed metadata page of new books. Give them to the
+reader as `--index-bytes` and `--document-bytes`. The binary header has
+no version or width fields. Old books that omitted the index or lost
+its low bytes can't reliably be reordered. Short digest prefixes can
+group unrelated files together. Keep the defaults unless you need
+another layout.
 
-Within a block, `index` is is represented in
-[big-endian](https://en.wikipedia.org/wiki/Endianness) (or intuitive or
-network order) -which means the *most* significant digits occur first.
+## Python API
 
-Intel processors are little-ended, where the *least* significant digits
-come first, so we use the [struct
-library](https://docs.python.org/3/library/struct.html#byte-order-size-and-alignment)
-to make sure that the output is system-independent.
+```python
+from pathlib import Path
 
-Remembering that one byte is equal to two hex digits, if the hash of a
-full document is
-`56484fd9aad8e87540609ca6c938f98fab60296b3bec808ea8b3e24da2035ce9` then
-the resulting sequence of QR codes would look like:
+from hardback.book.hardback import write_book
+from hardback.data.spec import BookSpec
+from hardback.recover import recover_epub
 
-``` text
-0000000000000000 56484fd9aad8e87540609ca6c938f98f {"filename": "me.jpg", ...
-0000000000000001 56484fd9aad8e87540609ca6c938f98f ... 1024 bytes ...
-0000000000000002 56484fd9aad8e87540609ca6c938f98f ... more data  ...
-... etc
+spec = BookSpec(sources=[Path("notes.txt")], outfile=Path("backup.epub"))
+archive = write_book(spec)
+paths = recover_epub(archive, Path("restored"))
 ```
 
-This means that each QR code identifies itself as to what part of the
-whole document it is.
+`write_book` does the complete job and returns a path. It leaves the
+specification unchanged. This replaces the two former `Hardback` classes
+and the manual cursor loop. The Python names `epub_options` and
+`error_correction` correspond to `options` and `qr.error` in saved specs.
 
-It also means that the metadata block is key to understanding how the
-whole system works! If you have a metadata block, then you can
-reconstruct at least part of the data even if a lot of it is lost.
-Otherwise, you really have to guess.
-
-So we\'re going to have to intersperse the metadata block within all the
-other blocks periodically if we really want something that can be
-partially reconstructed!
-
-Update - this is done: the metadata blocks appear in varying locations
-on each page so even a hole were punched through the book, some copy of
-the metadata would probably survive.
-
-Also, \"raw\" formats like RAW and AIFF are much preferable for this
-sort of archival activity because compressed formats dramatically
-magnify the effect of any errors or gaps. If you had a book containing
-the digital data for an AIFF or RAW, you could still reconstruct pieces
-of it even if you only have a limited number of pages, whereas you might
-get nothing at all if you were using mp3 or jpg files.
+See the [development notes](plan/issues.md) for checks and limitations
+and the [original project notes](UPDATES.rst) for the history.
