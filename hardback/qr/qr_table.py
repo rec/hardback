@@ -1,27 +1,46 @@
-import itertools
+from collections.abc import Iterable, Iterator
+from html import escape
+from itertools import islice
 
 
-def table(entries, columns, rows):
-    def one_table(entries):
-        assert len(entries) == columns * rows
-        width = round(100 / columns, 2)
-        yield "<table>"
-        for y in range(rows):
-            yield "  <tr>"
-            for x in range(columns):
-                entry = entries[x + y * columns]
-                style = "" if y else f' style="width:{width}%;"'
-                yield f"    <td{style}>{entry}</td>"
-            yield "  </tr>"
-            if not entry:
-                break
-
-        yield "</table>"
-
-    it = [iter(entries)] * (columns * rows)
-    for group in itertools.zip_longest(*it, fillvalue=""):
-        yield "\n".join(one_table(group))
+def validate_grid(columns: int, rows: int) -> None:
+    if type(columns) is not int or type(rows) is not int or columns < 1 or rows < 1:
+        raise ValueError("QR columns and rows must be positive integers")
+    if columns * rows > MAX_GRID_CELLS:
+        raise ValueError(f"a QR grid can hold at most {MAX_GRID_CELLS} cells")
 
 
-def qr_table(files, columns, rows):
-    return table((f' <img src="{f}"/> ' for f in files), columns, rows)
+def qr_table(files: Iterable[str], columns: int, rows: int) -> Iterator[str]:
+    validate_grid(columns, rows)
+    capacity = columns * rows
+    files = iter(files)
+    width = round(100 / columns, 2)
+    image_style = (
+        f"display:block; width:100%; height:auto; max-height:{90 / rows:.3f}vh; "
+        "object-fit:contain; margin:auto;"
+    )
+    table_style = (
+        "width:100%; table-layout:fixed; border-collapse:collapse; "
+        "page-break-inside:avoid; break-inside:avoid;"
+    )
+    page_break = ""
+
+    while page := list(islice(files, capacity)):
+        lines = [f'<table class="qr-page" style="{table_style}{page_break}">']
+        for start in range(0, len(page), columns):
+            lines.append('  <tr style="page-break-inside:avoid; break-inside:avoid;">')
+            cell_style = "padding:0;" if start else f"padding:0; width:{width}%;"
+            for column in range(columns):
+                i = start + column
+                entry = ""
+                if i < len(page):
+                    src = escape(page[i], quote=True)
+                    entry = f'<img src="{src}" alt="" style="{image_style}"/>'
+                lines.append(f'    <td style="{cell_style}">{entry}</td>')
+            lines.append("  </tr>")
+        lines.append("</table>")
+        yield "\n".join(lines)
+        page_break = " page-break-before:always; break-before:page;"
+
+
+MAX_GRID_CELLS = 256

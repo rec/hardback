@@ -1,0 +1,13 @@
+block:
+  count: 3
+  size: 1024
+chunk:
+  count: 5
+  size: 1040
+dimensions:
+- 1
+- 2
+file_bytes: 2050
+file_name: binary.dat
+sha256: b965606ab132259a93fdf49ec6c7c4253aad2824ee59b2036df4aa036ee09b24
+timestamp: '2021-01-01 00:00:00'

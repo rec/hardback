@@ -1,24 +1,28 @@
-import hashlib
+"""Print the SHA-256 digest of each regular file."""
 
-from . import files
+from hashlib import sha256
+from pathlib import Path
+from typing import Annotated
 
-HASHER = hashlib.sha256
+import tyro
+from pydantic import BaseModel
+from tyro.conf import Positional
+
+from .files import file_blocks, require_file
 
 
-def hash_digest(items, hasher=HASHER):
-    h = hasher()
-    for i in items:
-        h.update(i)
-    return h
+class HashCommand(BaseModel, frozen=True):
+    files: Annotated[list[Path], Positional]
 
 
-def hash_file(filename, block_size=files.BLOCK_SIZE, hasher=HASHER):
-    blocks = files.file_blocks(filename, block_size)
-    return hash_digest(blocks, hasher)
+def hash_file(path: Path) -> str:
+    require_file(path)
+    digest = sha256()
+    for block in file_blocks(path):
+        digest.update(block)
+    return digest.hexdigest()
 
 
 if __name__ == "__main__":
-    import sys
-
-    for arg in sys.argv[1:]:
-        print(hash_file(arg).hexdigest())
+    for path in tyro.cli(HashCommand).files:
+        print(hash_file(path))

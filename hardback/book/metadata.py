@@ -1,60 +1,76 @@
-"""
-Return a dictionary representing the header block - a block in JSON
-representing metadata about the file.
-"""
+from datetime import datetime, timezone
+from html import escape
+from pathlib import Path, PureWindowsPath
 
-import datetime
-import html
-import os
-import pathlib
+import yaml
+from pydantic import BaseModel, Field, field_validator
 
-from ..util import chunk_sequence, hasher
-
-
-def metadata(desc, source):
-    stat = os.stat(source)
-    block_count, rem = divmod(stat.st_size, desc.qr.block_size)
-    block_count += bool(rem)
-
-    c, r = desc.dimensions
-    metadata_every = chunk_sequence.guess_metadata_every(c * r)
-    chunk_count = 1 + block_count + (block_count // metadata_every)
-
-    timestamp = datetime.datetime.fromtimestamp(
-        stat.st_mtime, datetime.timezone.utc
-    ).replace(tzinfo=None)
-
-    return {
-        "block": {"count": block_count, "size": desc.qr.block_size},
-        "chunk": {"count": chunk_count, "size": desc.qr.chunk_size},
-        "dimensions": desc.dimensions,
-        "file_bytes": stat.st_size,
-        "file_name": pathlib.Path(source).name,
-        "sha256": hasher.hash_file(source).hexdigest(),
-        "timestamp": str(timestamp),
-    }
+from ..qr.qr import QR
+from ..util.chunk_sequence import guess_metadata_every
+from ..util.hasher import hash_file
 
 
-def format(sha256, **metadata):
-    escaped = dict(metadata)
-    if "file_name" in escaped:
-        escaped["file_name"] = html.escape(str(escaped["file_name"]), quote=False)
-    return FORMAT.format(s1=sha256[:32], s2=sha256[32:], **escaped)
+class Size(BaseModel, frozen=True, extra="forbid"):
+    count: int = Field(ge=0)
+    size: int = Field(gt=0)
 
 
-FORMAT = """\
-<pre>
+class Metadata(BaseModel, frozen=True, extra="forbid"):
+    """Index-zero record in the original Hardback format."""
+
+    file_name: str
+    file_bytes: int = Field(ge=0)
+    timestamp: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    dimensions: list[int]
+    block: Size
+    chunk: Size
+
+    @field_validator("file_name")
+    @classmethod
+    def basename(cls, name: str) -> str:
+        if (
+            name in {"", ".", ".."}
+            or any(c in name for c in "/\\\x00")
+            or PureWindowsPath(name).drive
+        ):
+            raise ValueError(f"Invalid archived filename {name!r}: expected a basename")
+        return name
+
+    @classmethod
+    def from_source(cls, source: Path, qr: QR, dimensions: list[int]) -> "Metadata":
+        stat = source.stat()
+        qr = qr.resolved()
+        count, symbols = counts(stat.st_size, qr.block_size, dimensions)
+        qr.validate_index(count)
+        stamp = datetime.fromtimestamp(stat.st_mtime, timezone.utc)
+        return cls(
+            file_name=source.name,
+            file_bytes=stat.st_size,
+            timestamp=str(stamp.replace(tzinfo=None)),
+            sha256=hash_file(source),
+            dimensions=dimensions,
+            block=Size(count=count, size=qr.block_size),
+            chunk=Size(count=symbols, size=qr.chunk_size),
+        )
+
+    def payload(self) -> bytes:
+        return yaml.safe_dump(self.model_dump()).encode()
+
+    def html(self, qr: QR) -> str:
+        # Keep the header widths visible even if the original spec is lost.
+        return (
+            f"<p>Signed big-endian index ({qr.index_bytes} bytes), "
+            f"SHA-256 prefix ({qr.document_bytes} bytes), then payload. "
+            "Index 0 contains YAML metadata. Join data blocks in index order "
+            "starting at 1. Ignore identical repeats. Check the byte count "
+            "and full SHA-256 digest below.</p>"
+            f"<pre>{escape(self.payload().decode(), quote=False)}</pre>"
+        )
 
 
-file_name: {file_name}
-file_bytes: {file_bytes}
-timestamp: '{timestamp}'
-sha256: "\\
-  {s1}\\
-  {s2}\\
-"
-block: {{count: {block[count]},  size: {block[size]}}}
-chunk: {{count: {chunk[count]},  size: {chunk[size]}}}
-dimensions: {dimensions}
-</pre>
-"""
+def counts(length: int, block_size: int, dimensions: list[int]) -> tuple[int, int]:
+    """Return data blocks and printed symbols including metadata repeats."""
+    count = (length + block_size - 1) // block_size
+    interval = guess_metadata_every(dimensions[0] * dimensions[1])
+    return count, 1 + count + count // interval

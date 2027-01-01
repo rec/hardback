@@ -1,109 +1,99 @@
-import copy
-import unittest
+import pytest
+from pydantic import ValidationError
 
-from hardback.qr import fill
-from hardback.qr.constants import Default
 from hardback.qr.qr import QR
-
-DEFAULT = QR(Default.version, Default.error, Default.block_size)
-
-
-def filler(qr):
-    qr = copy.deepcopy(qr)
-    fill.fill_qr(qr)
-    return qr
+from hardback.qr.qr_table import validate_grid
 
 
-def fill_from(**kwds):
-    return filler(QR(**kwds))
+def test_default_payload_size_without_mutating_the_settings() -> None:
+    settings = QR()
+
+    qr = settings.resolved()
+
+    assert qr == QR(version=36, error_correction="H", block_size=1024)
+    assert qr.chunk_size == 1040
+    assert qr.max_chunk_size == 1051
+    assert settings == QR()
 
 
-class FillTest(unittest.TestCase):
-    def test_simple(self):
-        self.assertEqual(filler(QR()), DEFAULT)
-        self.assertEqual(filler(DEFAULT), DEFAULT)
+def test_error_correction_preserves_the_specification_alias() -> None:
+    qr = QR.model_validate({"error": "Q"})
+    assert qr.error_correction == "Q"
+    assert qr.model_dump(by_alias=True)["error"] == "Q"
 
-    def test_all_filled(self):
-        qr = QR(version=30, error="M", block_size=200)
-        self.assertEqual(qr, filler(qr))
 
-    def test_fill_block_size1(self):
-        qr = QR(version=25, error="M")
-        expected = QR(version=25, error="M", block_size=981)
-        self.assertEqual(expected, filler(qr))
+@pytest.mark.parametrize(
+    ("settings", "version", "error", "block_size"),
+    [
+        (QR(version=30, error_correction="M", block_size=200), 30, "M", 200),
+        (QR(version=25, error_correction="M"), 25, "M", 981),
+        (QR(version=25), 25, "H", 519),
+        (QR(version=25, block_size=981), 25, "M", 981),
+        (QR(block_size=981, error_correction="M"), 25, "M", 981),
+        (QR(version=1, block_size=1), 1, "L", 1),
+        (QR(block_size=1203), 39, "H", 1203),
+        (QR(block_size=1204), 40, "H", 1204),
+        (QR(block_size=1257), 40, "H", 1257),
+        (QR(block_size=1258), 40, "Q", 1258),
+        (QR(block_size=1647), 40, "Q", 1647),
+        (QR(block_size=1648), 40, "M", 1648),
+        (QR(block_size=2315), 40, "M", 2315),
+        (QR(block_size=2316), 40, "L", 2316),
+        (QR(block_size=2937), 40, "L", 2937),
+        (QR(block_size=2937, error_correction="L"), 40, "L", 2937),
+    ],
+)
+def test_resolving_encoding_settings(
+    settings: QR, version: int, error: str, block_size: int
+) -> None:
+    assert settings.resolved() == QR(
+        version=version, error_correction=error, block_size=block_size
+    )
 
-    def test_fill_block_size2(self):
-        qr = QR(version=25)
-        expected = QR(version=25, error="H", block_size=519)
-        self.assertEqual(expected, filler(qr))
 
-    def test_fill_error1(self):
-        qr = QR(version=25, block_size=981)
-        expected = QR(version=25, error="M", block_size=981)
-        self.assertEqual(expected, filler(qr))
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"version": -1}, "version"),
+        ({"version": 41}, "version"),
+        ({"version": True}, "valid integer"),
+        ({"error": "Z"}, "error"),
+        ({"error": "H", "error_correction": "L"}, "Extra inputs"),
+        ({"block_size": "512"}, "block_size"),
+        ({"block_size": -1}, "block_size"),
+        ({"block_size": 2938}, "payload needs 2954 bytes"),
+        ({"version": 1, "error": "H"}, "16-byte header"),
+        (
+            {"version": 1, "error": "H", "document_bytes": 6, "index_bytes": 1},
+            "7-byte header",
+        ),
+        ({"version": 1, "block_size": 2}, "payload needs 18 bytes"),
+        ({"version": 39, "block_size": 2937}, "version 39-L holds 2809"),
+        ({"document_bytes": 0}, "document_bytes"),
+        ({"document_bytes": 33}, "document_bytes"),
+        ({"index_bytes": 0}, "index_bytes"),
+        ({"index_bytes": 2952}, "index_bytes"),
+    ],
+)
+def test_invalid_qr_settings(settings: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        QR.model_validate(settings)
 
-    def test_fill_version1(self):
-        qr = QR(block_size=981, error="M")
-        expected = QR(version=25, error="M", block_size=981)
-        self.assertEqual(expected, filler(qr))
 
-    def test_XXX(self):
-        fill_from(block_size=2937)
+def test_source_preflight_checks_metadata_and_the_largest_signed_index() -> None:
+    qr = QR(index_bytes=1)
+    qr.validate_source(0, 1024)
+    qr.validate_source(127, 1024)
 
-    def test_fill_error2(self):
-        # Edge cases occur for versions "near 40"
-        ranges = (
-            (2316, 2938, 40, "L"),
-            (1648, 2316, 40, "M"),
-            (1258, 1648, 40, "Q"),
-            (1204, 1258, 40, "H"),
-            (1124, 1204, 39, "H"),
-        )
+    with pytest.raises(ValueError, match="QR index 128 does not fit"):
+        qr.validate_source(128, 1024)
+    with pytest.raises(ValueError, match="metadata needs 1025 bytes"):
+        qr.validate_source(0, 1025)
 
-        for begin, end, version, error in ranges:
-            for block_size in range(begin, end):
-                actual = fill_from(block_size=block_size)
-                expected = QR(version=version, error=error, block_size=block_size)
-                self.assertEqual(expected, actual)
 
-    def test_fill_version_reaches_version_40(self):
-        self.assertEqual(
-            QR(version=40, error="L", block_size=2937),
-            fill_from(block_size=2937, error="L"),
-        )
-        self.assertEqual(
-            QR(version=40, error="H", block_size=1204),
-            fill_from(block_size=1204, error="H"),
-        )
-
-    def test_raises(self):
-        fill_from()
-        for e in fill.ERRORS:
-            fill_from(error=e)
-
-        for v in range(0, fill.MAX_VERSION + 1):
-            fill_from(version=v)
-
-        with self.assertRaises(ValueError) as ctx:
-            fill_from(block_size=2938)
-        self.assertIn(">", str(ctx.exception))
-
-        fill_from(version=40, block_size=2937)
-
-        with self.assertRaises(ValueError):
-            fill_from(version=39, block_size=2937)
-
-        with self.assertRaises(ValueError):
-            fill_from(version=1, block_size=2937)
-
-        fill_from(version=0, block_size=2937)
-        fill_from(version=1, block_size=1)
-
-        with self.assertRaises(ValueError):
-            fill_from(version=1, block_size=2)
-
-        for b in range(2, 10):
-            fill_from(version=1, block_size=b, document_bytes=4, index_bytes=4)
-        with self.assertRaises(ValueError):
-            b += 1
-            fill_from(version=1, block_size=b, document_bytes=4, index_bytes=4)
+@pytest.mark.parametrize("dimensions", [(0, 5), (5, -1), (17, 16)])
+def test_grid_validation_rejects_empty_negative_and_oversize_grids(
+    dimensions: tuple[int, int],
+) -> None:
+    with pytest.raises(ValueError, match="QR"):
+        validate_grid(*dimensions)

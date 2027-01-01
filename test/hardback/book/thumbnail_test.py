@@ -23,7 +23,7 @@ def build(tmp_path, sources, book, suffix=".yml"):
     }
     dump = json.dumps if suffix == ".json" else yaml.safe_dump
     config.write_text(dump(options), encoding="utf-8")
-    main([str(config)])
+    main([str(config), "--overwrite"])
     with ZipFile(outfile) as archive:
         return {name: archive.read(name) for name in archive.namelist()}
 

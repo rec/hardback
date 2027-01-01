@@ -1,9 +1,12 @@
 import math
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 
-from attr import Factory, dataclass
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from pydantic import BaseModel, Field
+
+_PillowFont = ImageFont.ImageFont | ImageFont.FreeTypeFont
 
 DEFAULT_FONT = "/Library/Fonts/Arial.ttf"
 DEFAULT_FONT_SIZE = 100
@@ -14,7 +17,7 @@ _FALLBACK_FONTS = (
 )
 
 
-def _load_default_font(size):
+def _load_default_font(size: int) -> _PillowFont:
     for candidate in _FALLBACK_FONTS:
         try:
             return ImageFont.truetype(candidate, size)
@@ -26,14 +29,14 @@ def _load_default_font(size):
         return ImageFont.load_default()
 
 
-def _text_width(font, text):
+def _text_width(font: _PillowFont, text: str) -> float:
     if not text:
         return 0
     left, _, right, _ = font.getbbox(text)
     return right - left
 
 
-def _break_word(word, font, max_width):
+def _break_word(word: str, font: _PillowFont, max_width: float) -> list[str]:
     parts = []
     current = ""
     for ch in word:
@@ -53,7 +56,7 @@ def _break_word(word, font, max_width):
     return parts
 
 
-def _wrap_text(text, font, max_width):
+def _wrap_text(text: str, font: _PillowFont, max_width: float) -> list[str]:
     lines = []
     for paragraph in text.splitlines() or [""]:
         words = paragraph.split()
@@ -80,12 +83,11 @@ def _wrap_text(text, font, max_width):
     return lines
 
 
-@dataclass
-class Font:
+class Font(BaseModel, frozen=True, extra="forbid"):
     name: str = ""
     size: int = 0
 
-    def create(self):
+    def create(self) -> _PillowFont:
         # No font means PIL's own font, which is available everywhere and
         # needs no size. A named font has to exist on the machine, so a
         # title renders on every platform, not only on macOS.
@@ -110,69 +112,16 @@ class Font:
         raise ValueError(f"Do not understand font {self.name}")
 
 
-def _wrap_line(text, font, width):
-    def fits(line):
-        left, _, right, _ = font.getbbox(line)
-        return right - left <= width
-
-    if fits(text):
-        yield text
-        return
-
-    line = ""
-    for word in text.split():
-        candidate = f"{line} {word}" if line else word
-        if fits(candidate):
-            line = candidate
-            continue
-        if line:
-            yield line
-            if fits(word):
-                line = word
-                continue
-
-        # Filenames and titles without spaces may exceed a whole line.
-        line = ""
-        for char in word:
-            if line and not fits(line + char):
-                yield line
-                line = ""
-            line += char
-    yield line
-
-
-def _title_layer(title, font, width):
-    lines = [
-        line
-        for paragraph in title.split("\n")
-        for line in _wrap_line(paragraph, font, width)
-    ]
-    boxes = [font.getbbox(line) for line in lines]
-    w = max(width, max(right - left for left, _, right, _ in boxes))
-    top = min(0, min(box[1] for box in boxes))
-    height = max(1, max(box[3] for box in boxes) - top)
-    gap = 4
-    block_height = len(lines) * height + (len(lines) - 1) * gap
-    layer = Image.new("RGBA", (w, block_height))
-    draw = ImageDraw.Draw(layer)
-    for i, (line, (left, _, right, _)) in enumerate(zip(lines, boxes, strict=True)):
-        x = (w - (right - left)) // 2
-        # Preserve the original placement of single lines that already fit.
-        if len(lines) > 1 or x + left < 0 or x + right > w:
-            x -= left
-        draw.text((x, i * (height + gap) - top), line, font=font, fill="black")
-    return layer
-
-
-@dataclass
-class Cover:
+class Cover(BaseModel, frozen=True, extra="forbid"):
     title: str = ""
     image: str = ""
-    font: Font = Factory(lambda: Font(size=DEFAULT_FONT_SIZE))
-    margin: list[int] = Factory(lambda: [75, 50])
-    size: list[int] = Factory(lambda: [1600, 2560])
+    font: Font = Font(size=DEFAULT_FONT_SIZE)
+    margin: list[int] = Field(default_factory=lambda: [75, 50])
+    size: list[int] = Field(default_factory=lambda: [1600, 2560])
 
-    def _layout_title(self, max_width, max_height):
+    def _layout_title(
+        self, max_width: int, max_height: int
+    ) -> tuple[_PillowFont, list[tuple[str, float, float]], float]:
         font = self.font.create()
         if self.title.splitlines() == [self.title]:
             left, _, right, bottom = font.getbbox(self.title)
@@ -185,7 +134,9 @@ class Cover:
                 ):
                     return font, [(self.title, x, 0)], bottom
 
-        def measure(active_font):
+        def measure(
+            active_font: _PillowFont,
+        ) -> tuple[list[tuple[str, float, float]], float, float]:
             lines = _wrap_text(self.title, active_font, max_width)
             _, ref_top, _, ref_bottom = active_font.getbbox("Ag")
             base_height = max(1, ref_bottom - ref_top)
@@ -226,7 +177,7 @@ class Cover:
 
         return font, placed, total_height
 
-    def render_matrix(self, paths):
+    def render_matrix(self, paths: list[Path]) -> Image.Image:
         image = Image.new("RGB", self.size, "white")
         rows = math.ceil(math.sqrt(len(paths)))
         columns = math.ceil(len(paths) / rows)
@@ -247,15 +198,15 @@ class Cover:
             image.paste(tile, (x, y), mask=tile)
         return image
 
-    def render(self):
+    def render(self) -> Image.Image:
         image = Image.new("RGB", self.size, "white")
         width = self.size[0] - 2 * self.margin[0]
         if width <= 0 and (self.title or self.image):
             raise ValueError("No cover width left inside the margins")
         draw = ImageDraw.Draw(image)
-        items = []
+        items: list[tuple[Callable[[int], None], float]] = []
         max_width = max(1, self.size[0] - 2 * self.margin[0])
-        title_height = 0
+        title_height: float = 0
 
         if self.title:
             avail_height = self.size[1] - (3 if self.image else 2) * self.margin[1]
@@ -269,7 +220,7 @@ class Cover:
                 max_width, max_title_height
             )
 
-            def run_title(y):
+            def run_title(y: int) -> None:
                 for line, x, dy in placed_lines:
                     draw.text((x, y + dy), text=line, font=font, fill="black")
 
@@ -287,7 +238,7 @@ class Cover:
                 cimage = source.convert("RGBA").resize(new_size, Image.Resampling.BOX)
             img_x = (self.size[0] - new_size[0]) // 2
 
-            def run_image(y, cimage=cimage, img_x=img_x):
+            def run_image(y: int) -> None:
                 image.paste(cimage, (img_x, y), mask=cimage)
 
             items.append((run_image, new_size[1]))
@@ -298,18 +249,18 @@ class Cover:
             y = spacing
             for run, height in items:
                 run(y)
-                y += height + spacing
+                y += int(height) + spacing
 
         return image
 
 
-def png_bytes(image):
+def png_bytes(image: Image.Image) -> bytes:
     data = BytesIO()
     image.save(data, format="PNG")
     return data.getvalue()
 
 
-def thumbnail_image(path):
+def thumbnail_image(path: str | Path) -> Image.Image:
     with Image.open(path) as source:
         # Apply the camera orientation and expand palette alpha before resizing.
         return ImageOps.exif_transpose(source).convert("RGBA")

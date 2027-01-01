@@ -1,43 +1,40 @@
+from collections import Counter
 from html import escape
 from pathlib import Path
 
-from ebooklib import epub
+from ebooklib.book import EpubBook
+from ebooklib.items import EpubHtml, EpubImage
 
 from ..data.cover import Cover, png_bytes, thumbnail_image
-from ..qr import qr_table
-from ..util import chunk_sequence
-from .chunk_writer import write_chunks
-from .metadata import format as metadata_format
 
 
-def source_label(sources, index):
-    paths = [Path(s) for s in sources]
-    target = paths[index]
-    if sum(p.name == target.name for p in paths) == 1:
-        return target.name
+def source_labels(sources: list[Path]) -> list[str]:
+    """Choose the shortest unique path suffix for each source."""
+    counts = Counter(p.parts[-i:] for p in sources for i in range(1, len(p.parts) + 1))
+    labels = []
+    for path in sources:
+        for i in range(1, len(path.parts) + 1):
+            suffix = path.parts[-i:]
+            if counts[suffix] == 1:
+                labels.append(Path(*suffix).as_posix())
+                break
+        else:
+            labels.append(path.as_posix())
+    return labels
 
-    parts = target.parts
-    for depth in range(2, len(parts) + 1):
-        suffix = parts[-depth:]
-        if sum(p.parts[-depth:] == suffix for p in paths) == 1:
-            return Path(*suffix).as_posix()
-    return target.as_posix()
 
-
-def thumbnail(hc, path):
-    name = Path(hc.source).name
-    caption = escape(name)
-    filename = f"thumbnail-{hc.index}.png"
+def thumbnail(ebook: EpubBook, source: Path, path: Path, index: int) -> EpubHtml:
+    caption = escape(source.name)
+    filename = f"thumbnail-{index}.png"
     image = thumbnail_image(path)
-    image.thumbnail(Cover().size)
-    hc.hardback.add_items(
-        epub.EpubImage(
-            file_name=filename, media_type="image/png", content=png_bytes(image)
-        )
+    width, height = Cover().size
+    image.thumbnail((width, height))
+    ebook.add_item(
+        EpubImage(file_name=filename, media_type="image/png", content=png_bytes(image))
     )
-    return epub.EpubHtml(
-        title=f"Thumbnail {name}",
-        file_name=f"thumbnail-{hc.index}.xhtml",
+    return EpubHtml(
+        title=f"Thumbnail {source.name}",
+        file_name=f"thumbnail-{index}.xhtml",
         content=(
             '<div style="text-align: center; page-break-inside: avoid; height: 90vh; '
             "display: flex; flex-direction: column; align-items: center; "
@@ -49,60 +46,3 @@ def thumbnail(hc, path):
             f"{caption}</p></div>"
         ),
     )
-
-
-def chapter(hc):
-    name = source_label(hc.hardback.desc.sources, hc.index)
-    return epub.EpubHtml(
-        title=f"Metadata {name}",
-        file_name=f"full_chapter_{hc.index}.xhtml",
-        content=metadata_html(hc) + qr_html(hc),
-    )
-
-
-def qr(hc):
-    return epub.EpubHtml(
-        title="QR Codes",
-        file_name=f"qr-codes-{hc.index}.xhtml",
-        content=qr_html(hc),
-    )
-
-
-def metadata(hc):
-    item = epub.EpubHtml(
-        title="Metadata",
-        file_name=f"metadata_chapter_{hc.index}.xhtml",
-        content=metadata_html(hc),
-    )
-    item.add_item(hc.hardback.book.default_css)
-    return item
-
-
-def toc_entry(hc, meta_item, qr_item):
-    label = source_label(hc.hardback.desc.sources, hc.index)
-    return (epub.Section(label, href=meta_item.file_name), (meta_item, qr_item))
-
-
-def qr_html(hc):
-    def qr_code_images():
-        chunks = write_chunks(hc)
-        for f in chunks:
-            f = Path(f)
-            add_image_item(f)
-            hc.hardback.desc.remove_image_files and f.unlink()
-            hc.hardback.bar.next_item(f.name)
-            yield f.name
-
-    def add_image_item(path):
-        result = path.read_bytes()
-        item = epub.EpubItem(file_name=path.name, content=result)
-        hc.hardback.book.add_item(item)
-
-    c, r = hc.hardback.desc.dimensions
-    images = qr_code_images()
-    chunks = chunk_sequence.chunk_sequence(images, c, r)
-    return "\n".join(qr_table.qr_table(chunks, c, r))
-
-
-def metadata_html(hc):
-    return metadata_format(index=hc.index, **hc.metadata)

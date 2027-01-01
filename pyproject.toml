@@ -9,7 +9,6 @@ license = "MIT"
 classifiers = ["Programming Language :: Python :: 3", "Programming Language :: Python :: 3.10", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Programming Language :: Python :: 3.14", "Programming Language :: Python :: 3.15"]
 dependencies = [
     "ebooklib>=0.21",
-    "attrs",
     "pillow>=12.3",
     "progress",
     "pyyaml",
@@ -19,13 +18,16 @@ dependencies = [
     "zxing-cpp>=3.2.3",
 ]
 
+[project.scripts]
+hardback = "hardback.main:main"
+hardback-recover = "hardback.recover:main"
+
 [dependency-groups]
 dev = [
     "coverage",
     "import-all",
     "pytest",
     "pytest-regressions",
-    "pyfakefs",
     "pyupgrade>=3.21.2",
     "ruff>=0.14.14",
     "ty>=0.0.14",

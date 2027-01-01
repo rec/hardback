@@ -1,25 +1,29 @@
+from io import BytesIO
+
 import segno
 
+from .qr import QR
 
-def write(qr, out, index, document, block):
-    document = document[: qr.document_bytes]
-    index = (
-        index.to_bytes(qr.index_bytes, "big", signed=True) if qr.index_bytes else b""
+
+def png_bytes(qr: QR, index: int, document: bytes, block: bytes) -> bytes:
+    """Render the signed index, SHA-256 prefix, and block as a byte-mode QR."""
+    qr = qr.resolved()
+    qr.validate_index(index)
+    if len(document) < qr.document_bytes:
+        raise ValueError(f"the QR digest prefix needs {qr.document_bytes} bytes")
+    if len(block) > qr.block_size:
+        raise ValueError(
+            f"block has {len(block)} bytes, but the QR block size is "
+            f"{qr.block_size} bytes"
+        )
+    payload = (
+        index.to_bytes(qr.index_bytes, "big", signed=True)
+        + document[: qr.document_bytes]
+        + block
     )
-    data = index + document + block
-
-    def write(fp):
-        q = segno.make_qr(data, version=qr.version, error=qr.error)
-        q.save(fp)
-        return fp.name
-
-    if len(data) > qr.chunk_size:
-        raise ValueError(f"{len(data)} > chunk_size {qr.chunk_size}")
-    if not isinstance(out, str):
-        return write(out)
-
-    if not out.endswith(qr.SUFFIX):
-        out += qr.SUFFIX
-
-    with open(out, "wb") as fp:
-        return write(fp)
+    code = segno.make_qr(
+        payload, version=qr.version, error=qr.error_correction, mode="byte"
+    )
+    with BytesIO() as output:
+        code.save(output, kind="png")
+        return output.getvalue()

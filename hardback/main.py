@@ -1,54 +1,92 @@
+"""Write a Hardback EPUB from files and JSON or YAML specifications."""
+
 import json
-import pathlib
+import sys
+from pathlib import Path
+from typing import Annotated
+from zipfile import BadZipFile
 
+import tyro
 import yaml
+from pydantic import BaseModel, Field
+from tyro.conf import Positional, UseAppendAction
 
-from .book import cursor, hardback, sections
-from .data import dataclass, serialize
-
-_DATA_SUFFIXES = ".json", ".yml", ".yaml"
-NEW_CHAPTERS = False
-
-
-def _load_spec(path):
-    with open(path, encoding="utf-8") as fp:
-        data = json.load(fp) if path.suffix.lower() == ".json" else yaml.safe_load(fp)
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise ValueError(f"Spec file {path} must contain a mapping")
-    return data
+from .book.hardback import estimate, write_book
+from .data.spec import BookSpec
+from .util.files import require_file
 
 
-def main(files):
-    desc = dataclass.Hardback()
-    cli_sources = []
-    for f in files:
-        path = pathlib.Path(f)
-        if path.suffix.lower() in _DATA_SUFFIXES:
-            serialize.unserialize(_load_spec(path), desc)
+class WriteCommand(BaseModel, frozen=True):
+    """Archive files as printable QR codes in an EPUB."""
+
+    files: Annotated[list[Path], Positional] = Field(default_factory=list)
+    """Source files or specifications (.json, .yaml or .yml)."""
+
+    source: Annotated[list[Path], UseAppendAction] = Field(default_factory=list)
+    """Archive this file literally, even if it is JSON or YAML. Repeatable."""
+
+    output: Path | None = None
+    """Destination EPUB. Defaults to the first source stem plus .epub."""
+
+    overwrite: bool = False
+    """Allow replacement of an existing output, never an input."""
+
+    estimate: bool = False
+    """Only count QR symbols and grids. Do not write an EPUB."""
+
+
+def main(args: list[str] | None = None) -> None:
+    command = tyro.cli(WriteCommand, args=args)
+    try:
+        spec = _load(command)
+        if command.estimate:
+            symbols, grids = estimate(spec)
+            print(
+                f"{symbols:,} QR symbols in {grids:,} grids excluding text and covers"
+            )
         else:
-            cli_sources.append(str(f))
-    desc.sources.extend(cli_sources)
+            print(write_book(spec, overwrite=command.overwrite))
+    except (OSError, ValueError, BadZipFile, yaml.YAMLError) as exc:
+        sys.exit(str(exc))
 
-    hb = hardback.Hardback(desc)
 
-    print(yaml.safe_dump(serialize.serialize(hb.desc)))
+def _load(command: WriteCommand) -> BookSpec:
+    settings: dict[str, object] = {}
+    specs = []
+    positional = []
+    for path in command.files:
+        suffix = path.suffix.lower()
+        if suffix not in (".json", ".yml", ".yaml"):
+            positional.append(path)
+            continue
+        require_file(path)
+        specs.append(path)
+        with path.open(encoding="utf-8") as stream:
+            data = json.load(stream) if suffix == ".json" else yaml.safe_load(stream)
+        if not isinstance(data, dict) or not data:
+            raise ValueError(
+                f"{path}: expected a nonempty spec, use --source to archive it"
+            )
+        for key, value in data.items():
+            previous = settings.get(key)
+            if (
+                key in ("book", "qr")
+                and isinstance(previous, dict)
+                and isinstance(value, dict)
+            ):
+                value = {**previous, **value}
+            settings[key] = value
 
-    for hc in cursor.HardbackCursor(hb):
-        if desc.book.thumbnail_pages and (path := desc.book.thumbnail(hc.source)):
-            thumb_page = sections.thumbnail(hc, path)
-            hb.add_items(thumb_page)
-            hb.book.toc.append(thumb_page)
-        meta_page = sections.metadata(hc)
-        qr_page = sections.qr(hc)
-        hb.add_items(meta_page, qr_page)
-        hb.book.toc.append(sections.toc_entry(hc, meta_page, qr_page))
-
-    hb.write()
+    if command.output is not None:
+        settings["outfile"] = command.output
+    sources = settings.get("sources", [])
+    if isinstance(sources, list):
+        settings["sources"] = [*sources, *positional, *command.source]
+    spec = BookSpec.model_validate(settings)
+    if spec.destination.exists() and any(spec.destination.samefile(p) for p in specs):
+        raise ValueError(f"Destination is a specification: {spec.destination}")
+    return spec
 
 
 if __name__ == "__main__":
-    import sys
-
-    main(sys.argv[1:])
+    main()

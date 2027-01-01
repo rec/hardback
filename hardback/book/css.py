@@ -1,14 +1,12 @@
-from pathlib import Path
+from importlib.resources import files
 
-from ebooklib import epub
-
-CSS_DIR = Path(__file__).parents[2] / "css"
+from ebooklib.items import EpubItem
 
 
-def make_css(name):
-    return epub.EpubItem(
+def make_css(name: str) -> EpubItem:
+    return EpubItem(
         uid=f"style_{name}",
         file_name=f"style/{name}.css",
         media_type="text/css",
-        content=(CSS_DIR / f"{name}.css").read_text(encoding="utf-8"),
+        content=files("hardback").joinpath("css").joinpath(f"{name}.css").read_bytes(),
     )
