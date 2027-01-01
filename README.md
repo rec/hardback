@@ -19,6 +19,7 @@ that's already in the repository.
 ```sh
 uv sync --locked --no-editable
 uv run --no-sync hardback test/hardback/book/data1.txt
+uv run --no-sync hardback-recover --check --epub data1.epub
 uv run --no-sync hardback-recover --epub data1.epub --output-dir restored
 uv run --no-sync python -m hardback.util.hasher test/hardback/book/data1.txt restored/data1.txt
 ```
@@ -27,6 +28,11 @@ You should have a book called `data1.epub` in the working directory and
 a copy of the input in `restored/data1.txt`. The two lines of hex digits
 should be identical. You can also try recovering the
 [example book from 2019](images/laser.epub).
+
+`--check` decodes the QR codes and checks each file's length and SHA-256
+without writing restored files. It prints the archived name, byte count
+and digest for each file. A failed check exits with a nonzero status.
+Use either `--check` or `--output-dir` with any of the three input formats.
 
 Hardback uses zxing-cpp to read QR codes. If your Python and platform
 lack a matching wheel, installation needs a C++ build environment.
@@ -111,6 +117,34 @@ with `--source`. The command-line `--output` takes precedence over `outfile`.
   under `qr_image_dir` (default `.output`). Otherwise no PNGs go to disk.
 * `options` passes writer options to EBookLib. Write errors always propagate.
 
+## Try your printer and scanner
+
+Download the [one-grid sample EPUB](images/sample.epub). Its 35 symbols
+include one metadata record and 34 full blocks of binary test data.
+Print the QR grid at the scale you intend to use for your book. Scan it
+as `page.png`, including the white borders, and check the scan.
+
+```sh
+uv run --no-sync hardback-recover --check --scans page.png
+```
+
+Look for `sample.bin`, 34816 bytes and a digest beginning with
+`d56b32c64b1b`. This tests one sheet on your equipment. Check the
+complete set of scans before relying on the backup.
+
+To try a different layout, use your own specification.
+
+```sh
+uv run --no-sync hardback --sample book.yml --output proof.epub
+```
+
+The sample uses your grid dimensions and QR settings. It supplies its
+own data and title and skips your sources, stylesheet, cover and
+thumbnails. A single cell can't hold both metadata and a data block.
+The output defaults to `sample.epub` even if the spec names another
+destination. Choose a fresh name. Samples never replace existing files.
+Omit the spec to generate the default sample.
+
 ## Recover a book from paper
 
 Before printing a whole book, inspect the print preview for clipped
@@ -129,6 +163,13 @@ Use one image per scan. You can also use `--payloads block0.bin block1.bin`
 with one raw binary file per symbol. A scanner that converts everything
 to text can lose bytes. You can supply the scans in any order and repeat
 a page. Leave out pages containing only text or illustrations.
+
+If a block is missing, look for the suggested grid number under the
+file's name. Each grid has a caption with the source number, filename,
+digest prefix and block range. Numbering starts at 1 for each file.
+An EPUB reader can put several grids on a physical page. Include the
+new scan with the others and try again. Older books may lack captions,
+and Hardback omits grid numbers when it can't establish the layout.
 
 Hardback reports missing indices, conflicting blocks, incorrect lengths
 and digest mismatches. It saves decoded blocks in a temporary file and
@@ -182,10 +223,12 @@ from pathlib import Path
 
 from hardback.book.hardback import write_book
 from hardback.data.spec import BookSpec
-from hardback.recover import recover_epub
+from hardback.recover import check_epub, recover_epub
 
 spec = BookSpec(sources=[Path("notes.txt")], outfile=Path("backup.epub"))
 archive = write_book(spec)
+for record in check_epub(archive):
+    print(record.file_name, record.file_bytes, record.sha256)
 paths = recover_epub(archive, Path("restored"))
 ```
 
@@ -193,6 +236,12 @@ paths = recover_epub(archive, Path("restored"))
 specification unchanged. This replaces the two former `Hardback` classes
 and the manual cursor loop. The Python names `epub_options` and
 `error_correction` correspond to `options` and `qr.error` in saved specs.
+
+`check_epub` returns a list of verified metadata records, preserving
+separate chapters even for identical files. Use `check_payloads` for
+an iterable of binary payloads, including the output of `scan_payloads`.
+Both checks need the same temporary space as recovery. Recovery already
+performs these checks, so you can skip a separate check when restoring.
 
 See the [development notes](plan/issues.md) for checks and limitations
 and the [original project notes](UPDATES.rst) for the history.

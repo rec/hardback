@@ -1,5 +1,7 @@
 import unittest
 
+import pytest
+
 from hardback.util import chunk_sequence
 
 
@@ -71,3 +73,14 @@ class ChunkSequence(unittest.TestCase):
         items = (f"x/{i}.png" for i in range(12))
         actual = list(chunk_sequence.chunk_sequence(items, 2, 3))
         self.assertEqual(expected, actual)
+
+
+@pytest.mark.parametrize(("columns", "rows"), [(1, 1), (2, 3), (5, 7)])
+def test_grid_numbers_match_printed_positions(columns: int, rows: int) -> None:
+    sequence = chunk_sequence.chunk_sequence(range(201), columns, rows)
+    for cell, index in enumerate(sequence):
+        if index:
+            assert (
+                chunk_sequence.grid_number(index, columns, rows)
+                == cell // (columns * rows) + 1
+            )

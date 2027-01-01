@@ -2,7 +2,9 @@
 
 import json
 import sys
+from hashlib import shake_256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated
 from zipfile import BadZipFile
 
@@ -12,6 +14,7 @@ from pydantic import BaseModel, Field
 from tyro.conf import Positional, UseAppendAction
 
 from .book.hardback import estimate, write_book
+from .data.book import Book
 from .data.spec import BookSpec
 from .util.files import require_file
 
@@ -34,10 +37,16 @@ class WriteCommand(BaseModel, frozen=True):
     estimate: bool = False
     """Only count QR symbols and grids. Do not write an EPUB."""
 
+    sample: bool = False
+    """Write one full grid of test data using the specified QR settings and layout."""
+
 
 def main(args: list[str] | None = None) -> None:
     command = tyro.cli(WriteCommand, args=args)
     try:
+        if command.sample:
+            print(_sample(command))
+            return
         spec = _load(command)
         if command.estimate:
             symbols, grids = estimate(spec)
@@ -50,7 +59,21 @@ def main(args: list[str] | None = None) -> None:
         sys.exit(str(exc))
 
 
-def _load(command: WriteCommand) -> BookSpec:
+def _sample(command: WriteCommand) -> Path:
+    if command.estimate or command.overwrite:
+        raise ValueError("--sample cannot be combined with --estimate or --overwrite")
+    with TemporaryDirectory() as directory:
+        source = Path(directory) / "sample.bin"
+        spec = _load(command, source)
+        blocks = spec.columns * spec.rows - 1
+        if not blocks:
+            raise ValueError("A sample needs room for both metadata and data")
+        length = blocks * spec.qr.resolved().block_size
+        source.write_bytes(shake_256(b"Hardback print sample").digest(length))
+        return write_book(spec)
+
+
+def _load(command: WriteCommand, sample: Path | None = None) -> BookSpec:
     settings: dict[str, object] = {}
     specs = []
     positional = []
@@ -77,6 +100,19 @@ def _load(command: WriteCommand) -> BookSpec:
                 value = {**previous, **value}
             settings[key] = value
 
+    if sample is not None:
+        if command.source or positional:
+            raise ValueError("--sample accepts only specification files")
+        settings["sources"] = [sample]
+        layout = BookSpec.model_validate(settings)
+        return BookSpec(
+            sources=[sample],
+            outfile=command.output or Path("sample.epub"),
+            book=Book(title="Hardback print sample"),
+            dimensions=layout.dimensions,
+            qr=layout.qr,
+            progress_bar=layout.progress_bar,
+        )
     if command.output is not None:
         settings["outfile"] = command.output
     sources = settings.get("sources", [])

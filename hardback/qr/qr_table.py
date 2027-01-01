@@ -10,15 +10,18 @@ def validate_grid(columns: int, rows: int) -> None:
         raise ValueError(f"a QR grid can hold at most {MAX_GRID_CELLS} cells")
 
 
-def qr_table(files: Iterable[str], columns: int, rows: int) -> Iterator[str]:
+def qr_table(
+    files: Iterable[str],
+    columns: int,
+    rows: int,
+    *,
+    captions: Iterable[str] = (),
+) -> Iterator[str]:
     validate_grid(columns, rows)
     capacity = columns * rows
     files = iter(files)
+    labels = iter(captions)
     width = round(100 / columns, 2)
-    image_style = (
-        f"display:block; width:100%; height:auto; max-height:{90 / rows:.3f}vh; "
-        "object-fit:contain; margin:auto;"
-    )
     table_style = (
         "width:100%; table-layout:fixed; border-collapse:collapse; "
         "page-break-inside:avoid; break-inside:avoid;"
@@ -27,6 +30,19 @@ def qr_table(files: Iterable[str], columns: int, rows: int) -> Iterator[str]:
 
     while page := list(islice(files, capacity)):
         lines = [f'<table class="qr-page" style="{table_style}{page_break}">']
+        caption = next(labels, None)
+        height = (90 if caption is None else 80) / rows
+        image_style = (
+            f"display:block; width:100%; height:auto; max-height:{height:.3f}vh; "
+            "object-fit:contain; margin:auto;"
+        )
+        if caption is not None:
+            lines.append(
+                '  <caption style="caption-side:top; font-size:small; '
+                "word-wrap:break-word; overflow-wrap:anywhere; "
+                'page-break-after:avoid; break-after:avoid;">'
+                f"{escape(caption)}</caption>"
+            )
         for start in range(0, len(page), columns):
             lines.append('  <tr style="page-break-inside:avoid; break-inside:avoid;">')
             cell_style = "padding:0;" if start else f"padding:0; width:{width}%;"

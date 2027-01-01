@@ -1,5 +1,7 @@
+from collections.abc import Iterator
 from contextlib import ExitStack, closing, nullcontext
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 from tempfile import mkdtemp
 from zipfile import ZipFile
@@ -80,7 +82,14 @@ def write_book(spec: BookSpec, *, overwrite: bool = False) -> Path:
                 codes = EpubHtml(
                     title="QR Codes",
                     file_name=f"qr-codes-{i}.xhtml",
-                    content="\n".join(qr_table(cells, spec.columns, spec.rows)),
+                    content="\n".join(
+                        qr_table(
+                            cells,
+                            spec.columns,
+                            spec.rows,
+                            captions=_grid_captions(record, i + 1),
+                        )
+                    ),
                 )
                 ebook.spine.extend([ebook.add_item(page), ebook.add_item(codes)])
                 ebook.toc.append((Section(label, href=page.file_name), (page, codes)))
@@ -107,6 +116,23 @@ def estimate(spec: BookSpec) -> tuple[int, int]:
         symbols += printed
         grids += (printed + cells - 1) // cells
     return symbols, grids
+
+
+def _grid_captions(record: Metadata, source_number: int) -> Iterator[str]:
+    columns, rows = record.dimensions
+    capacity = columns * rows
+    total = (record.chunk.count + capacity - 1) // capacity
+    source = f"Source {source_number}: {record.file_name} ({record.sha256[:12]})"
+    indices = chunk_sequence(range(record.block.count + 1), columns, rows)
+    for grid in range(1, total + 1):
+        data = [i for i in islice(indices, capacity) if i]
+        if len(data) > 1:
+            blocks = f"Blocks {data[0]}–{data[-1]}"
+        elif data:
+            blocks = f"Block {data[0]}"
+        else:
+            blocks = "Metadata only"
+        yield f"{source} · Grid {grid} of {total} · {blocks}"
 
 
 def _check_inputs(spec: BookSpec, target: Path) -> None:

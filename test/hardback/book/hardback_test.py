@@ -1,5 +1,5 @@
 import os
-from hashlib import sha256
+from hashlib import sha256, shake_256
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -18,6 +18,8 @@ from hardback.data.spec import BookSpec
 from hardback.main import main
 from hardback.qr.qr import QR
 from hardback.recover import (
+    RecoveryError,
+    check_payloads,
     epub_payloads,
     recover_epub,
     recover_payloads,
@@ -25,9 +27,9 @@ from hardback.recover import (
 )
 
 
-def test_scans_of_two_grids_recover_a_binary_file(tmp_path: Path) -> None:
+def test_missing_scan_points_to_the_printed_grid(tmp_path: Path) -> None:
     source = tmp_path / "noise.bin"
-    source.write_bytes(b"".join(sha256(bytes([i])).digest() for i in range(150)))
+    source.write_bytes(shake_256(b"noise").digest(13 * 1024))
     spec = BookSpec(
         sources=[source], outfile=tmp_path / "noise.epub", dimensions=[2, 2]
     )
@@ -35,6 +37,10 @@ def test_scans_of_two_grids_recover_a_binary_file(tmp_path: Path) -> None:
     with ZipFile(write_book(spec)) as book:
         chapter = ElementTree.fromstring(book.read("EPUB/qr-codes-0.xhtml"))
         for i, grid in enumerate(chapter.findall(".//{*}table")):
+            if i == 2:
+                caption = grid.findtext("{*}caption")
+                assert "Grid 3 of 4" in caption
+                assert "Blocks 7–10" in caption
             page = Image.new("L", (1500, 1500), "white")
             for y, row in enumerate(grid.findall(".//{*}tr")):
                 for x, img in enumerate(row.findall(".//{*}img")):
@@ -46,8 +52,12 @@ def test_scans_of_two_grids_recover_a_binary_file(tmp_path: Path) -> None:
             scan = tmp_path / f"page-{i}.png"
             page.save(scan)
             scans.append(scan)
-    assert len(scans) == 2
-    files = recover_payloads(scan_payloads(reversed(scans)), tmp_path / "restored")
+    assert len(scans) == 4
+    missing = scans.pop(2)
+    with pytest.raises(RecoveryError, match=r"7-10.*[Gg]rid 3 of 4"):
+        check_payloads(scan_payloads(scans))
+    scans.append(missing)
+    files = recover_payloads(scan_payloads(scans), tmp_path / "restored")
     assert files[0].read_bytes() == source.read_bytes()
 
 
@@ -77,6 +87,31 @@ def test_binary_recovery_and_metadata(
     result = recover_payloads([payloads[3], payloads[0], *payloads[0:3]], directory)
     assert result == [directory / src.name]
     assert result[0].read_bytes() == data
+
+
+def test_empty_source_labels_its_metadata_grid_and_numbering_restarts(
+    tmp_path: Path,
+) -> None:
+    empty = tmp_path / "empty&file"
+    empty.touch()
+    source = tmp_path / "notes.txt"
+    source.write_bytes(b"abc")
+    spec = BookSpec(
+        sources=[empty, source], outfile=tmp_path / "archive.epub", dimensions=[1, 1]
+    )
+    with ZipFile(write_book(spec)) as book:
+        first, second = (
+            ElementTree.fromstring(book.read(f"EPUB/qr-codes-{i}.xhtml"))
+            for i in range(2)
+        )
+    assert [c.text for c in first.findall(".//{*}table/{*}caption")] == [
+        "Source 1: empty&file (e3b0c44298fc) · Grid 1 of 1 · Metadata only"
+    ]
+    assert [c.text for c in second.findall(".//{*}table/{*}caption")] == [
+        "Source 2: notes.txt (ba7816bf8f01) · Grid 1 of 3 · Metadata only",
+        "Source 2: notes.txt (ba7816bf8f01) · Grid 2 of 3 · Metadata only",
+        "Source 2: notes.txt (ba7816bf8f01) · Grid 3 of 3 · Block 1",
+    ]
 
 
 def test_cli_book_order_navigation_and_recovery(tmp_path: Path) -> None:

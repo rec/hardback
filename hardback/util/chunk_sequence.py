@@ -1,8 +1,11 @@
 import math
 from collections.abc import Iterable, Iterator
+from typing import TypeVar
+
+T = TypeVar("T")
 
 
-def chunk_sequence(items: Iterable[str], columns: int, rows: int) -> Iterator[str]:
+def chunk_sequence(items: Iterable[T], columns: int, rows: int) -> Iterator[T]:
     """Repeat the metadata image at different positions in successive grids."""
     interval = guess_metadata_every(columns * rows)
     images = iter(items)
@@ -13,6 +16,17 @@ def chunk_sequence(items: Iterable[str], columns: int, rows: int) -> Iterator[st
         if i % interval == 0:
             yield metadata
         yield item
+
+
+def grid_number(index: int, columns: int, rows: int) -> int:
+    """Return the one-based grid number of a positive data block index."""
+    if index < 1:
+        raise ValueError("Data block index must be positive")
+    capacity = columns * rows
+    interval = guess_metadata_every(capacity)
+    # Index zero already accounts for the first metadata cell.
+    position = index + index // interval
+    return position // capacity + 1
 
 
 def guess_metadata_every(page_size: int) -> int:

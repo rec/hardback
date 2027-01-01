@@ -59,7 +59,15 @@ class Metadata(BaseModel, frozen=True, extra="forbid"):
 
     def html(self, qr: QR) -> str:
         # Keep the header widths visible even if the original spec is lost.
+        widths = ""
+        if qr.index_bytes != 8 or qr.document_bytes != 8:
+            widths = (
+                f" --index-bytes {qr.index_bytes} --document-bytes {qr.document_bytes}"
+            )
         return (
+            "<p>Print the QR grids at the intended scale, keeping the white "
+            "borders. Scan them and check the images together. For one scan, run "
+            f"<code>hardback-recover --check --scans page.png{widths}</code></p>"
             f"<p>Signed big-endian index ({qr.index_bytes} bytes), "
             f"SHA-256 prefix ({qr.document_bytes} bytes), then payload. "
             "Index 0 contains YAML metadata. Join data blocks in index order "

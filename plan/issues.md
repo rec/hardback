@@ -16,7 +16,11 @@ Keep it as a reference for the failure cases.
   instructions with both header widths. The reader checks the manifest,
   blocks, length and digest. [Recovery tests](../test/hardback/recover_test.py)
   include the 2019 EPUB. [Writer tests](../test/hardback/book/hardback_test.py)
-  include a binary round trip through two simulated scan images.
+  include a binary round trip through four simulated scans with a
+  missing grid added back out of order. Generate the
+  [print sample](../images/sample.epub) with
+  `uv run --no-sync hardback --sample --output images/sample.epub`
+  using a fresh destination.
 * **7.** Pydantic validates settings. The writer checks signed indices
   and encoded metadata sizes before generating QR images. The default
   header and YAML keys remain unchanged. The new Python entry point is

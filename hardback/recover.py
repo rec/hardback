@@ -23,7 +23,9 @@ import zxingcpp
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
-from .book.metadata import Metadata
+from .book.metadata import Metadata, counts
+from .qr.qr_table import validate_grid
+from .util.chunk_sequence import grid_number
 from .util.files import require_file
 from .util.publish import publication
 
@@ -33,10 +35,13 @@ class RecoveryError(ValueError):
 
 
 class RecoverCommand(BaseModel, frozen=True):
-    """Recover verified files from one EPUB, raw QR payloads, or scan images."""
+    """Choose --check or --output-dir and one of --epub, --payloads or --scans."""
 
-    output_dir: Path
+    output_dir: Path | None = None
     """Directory for the recovered files. Created if needed."""
+
+    check: bool = False
+    """Verify all data without writing the recovered files."""
 
     epub: Path | None = None
     """Hardback EPUB containing the QR images."""
@@ -69,18 +74,33 @@ def scan_payloads(scans: Iterable[Path]) -> Iterator[bytes]:
             yield from _decode_image(image, str(scan))
 
 
+def check_epub(
+    epub: Path, *, index_bytes: int = 8, document_bytes: int = 8
+) -> list[Metadata]:
+    """Verify the book and return metadata for each archived file."""
+    _validate_widths(index_bytes, document_bytes)
+    with TemporaryFile("w+b") as spool:
+        return [r for r, _ in _verify_epub(epub, index_bytes, document_bytes, spool)]
+
+
+def check_payloads(
+    payloads: Iterable[bytes], *, index_bytes: int = 8, document_bytes: int = 8
+) -> list[Metadata]:
+    """Verify unordered binary QR payloads and return their file metadata."""
+    _validate_widths(index_bytes, document_bytes)
+    with TemporaryFile("w+b") as spool:
+        return [
+            r for r, _ in _verify_payloads(payloads, index_bytes, document_bytes, spool)
+        ]
+
+
 def recover_epub(
     epub: Path, output_dir: Path, *, index_bytes: int = 8, document_bytes: int = 8
 ) -> list[Path]:
     """Verify and restore the book's files, keeping all its source chapters."""
     _validate_widths(index_bytes, document_bytes)
     with TemporaryFile("w+b") as spool:
-        with closing(_epub_chapters(epub)) as chapters:
-            files = [
-                f
-                for chapter in chapters
-                for f in _verify_payloads(chapter, index_bytes, document_bytes, spool)
-            ]
+        files = _verify_epub(epub, index_bytes, document_bytes, spool)
         return _publish_files(files, output_dir, spool)
 
 
@@ -100,32 +120,35 @@ def recover_payloads(
 
 def main(args: list[str] | None = None) -> None:
     command = tyro.cli(RecoverCommand, args=args)
+    output_dir = command.output_dir
+    if command.check == (output_dir is not None):
+        sys.exit("Specify exactly one of --check and --output-dir")
     if sum(bool(i) for i in (command.epub, command.payloads, command.scans)) != 1:
         sys.exit("Specify exactly one of --epub, --payloads, and --scans")
+    widths = {
+        "index_bytes": command.index_bytes,
+        "document_bytes": command.document_bytes,
+    }
     try:
         if command.epub is not None:
-            recovered = recover_epub(
-                command.epub,
-                command.output_dir,
-                index_bytes=command.index_bytes,
-                document_bytes=command.document_bytes,
-            )
+            if output_dir is None:
+                _report_check(check_epub(command.epub, **widths), loose=False)
+            else:
+                for path in recover_epub(command.epub, output_dir, **widths):
+                    print(path)
         else:
             payloads = (
                 scan_payloads(command.scans)
                 if command.scans
                 else _raw_payloads(command.payloads)
             )
-            recovered = recover_payloads(
-                payloads,
-                command.output_dir,
-                index_bytes=command.index_bytes,
-                document_bytes=command.document_bytes,
-            )
+            if output_dir is None:
+                _report_check(check_payloads(payloads, **widths), loose=True)
+            else:
+                for path in recover_payloads(payloads, output_dir, **widths):
+                    print(path)
     except (OSError, ValueError, Image.DecompressionBombError) as error:
         sys.exit(str(error))
-    for path in recovered:
-        print(path)
 
 
 class _MetadataLoader(yaml.SafeLoader):
@@ -149,6 +172,14 @@ def _validate_widths(index_bytes: int, document_bytes: int) -> None:
         raise RecoveryError("document_bytes must be an integer from 0 to 32")
 
 
+def _report_check(records: list[Metadata], *, loose: bool) -> None:
+    for record in records:
+        print(f"{record.file_name}\t{record.file_bytes}\t{record.sha256}")
+    if loose:
+        noun = "file" if len(records) == 1 else "files"
+        print(f"Verified {len(records)} {noun}. Compare with the printed contents.")
+
+
 def _raw_payloads(paths: Iterable[Path]) -> Iterator[bytes]:
     for path in paths:
         require_file(path)
@@ -156,9 +187,23 @@ def _raw_payloads(paths: Iterable[Path]) -> Iterator[bytes]:
             yield stream.read(_MAX_PAYLOAD_SIZE + 1)
 
 
+def _verify_epub(
+    epub: Path, index_bytes: int, document_bytes: int, spool: BinaryIO
+) -> list[tuple[Metadata, list[tuple[int, int]]]]:
+    try:
+        with closing(_epub_chapters(epub)) as chapters:
+            return [
+                f
+                for chapter in chapters
+                for f in _verify_payloads(chapter, index_bytes, document_bytes, spool)
+            ]
+    except RecoveryError as error:
+        raise RecoveryError(f"{epub}: {error}") from error
+
+
 def _verify_payloads(
     payloads: Iterable[bytes], index_bytes: int, document_bytes: int, spool: BinaryIO
-) -> list[tuple[str, list[tuple[int, int]]]]:
+) -> list[tuple[Metadata, list[tuple[int, int]]]]:
     header_size = index_bytes + document_bytes
     groups: dict[bytes, tuple[set[bytes], dict[int, tuple[int, int]]]] = {}
     end = spool.seek(0, os.SEEK_END)
@@ -201,7 +246,7 @@ def _verify_group(
     blocks: dict[int, tuple[int, int]],
     header_size: int,
     spool: BinaryIO,
-) -> Iterator[tuple[str, list[tuple[int, int]]]]:
+) -> Iterator[tuple[Metadata, list[tuple[int, int]]]]:
     prefix_hex = prefix.hex()
     if not metadata:
         raise RecoveryError(f"Missing metadata at index 0 for {prefix_hex}")
@@ -230,14 +275,15 @@ def _verify_group(
     if any((r.file_bytes, r.block) != (first.file_bytes, first.block) for r in records):
         raise RecoveryError(f"Conflicting block layouts for {first.sha256}")
 
-    data_blocks = _verify_blocks(first, blocks, spool)
+    data_blocks = _verify_blocks(records, blocks, spool)
     for record in records:
-        yield record.file_name, data_blocks
+        yield record, data_blocks
 
 
 def _verify_blocks(
-    record: Metadata, blocks: dict[int, tuple[int, int]], spool: BinaryIO
+    records: list[Metadata], blocks: dict[int, tuple[int, int]], spool: BinaryIO
 ) -> list[tuple[int, int]]:
+    record = records[0]
     count, size = record.block.count, record.block.size
     file_bytes = record.file_bytes
     name = record.file_name
@@ -247,12 +293,14 @@ def _verify_blocks(
     if indices and indices[-1] > count:
         raise RecoveryError(f"Unexpected block index {indices[-1]} for {name!r}")
     if len(indices) != count:
-        missing = [
-            str(a + 1) if b == a + 2 else f"{a + 1}-{b - 1}"
+        gaps = [
+            (a + 1, b - 1)
             for a, b in pairwise(chain((0,), indices, (count + 1,)))
             if b > a + 1
         ]
-        raise RecoveryError(f"Missing block indices for {name!r}: {', '.join(missing)}")
+        missing = _format_ranges(gaps)
+        hint = _missing_grid_hint(records, gaps)
+        raise RecoveryError(f"Missing block indices for {name!r}: {missing}{hint}")
 
     # Adjacent blocks in an EPUB usually form one continuous span per file.
     spans: list[tuple[int, int]] = []
@@ -277,6 +325,50 @@ def _verify_blocks(
     return spans
 
 
+def _format_ranges(ranges: list[tuple[int, int]]) -> str:
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
+
+
+def _missing_grid_hint(records: list[Metadata], gaps: list[tuple[int, int]]) -> str:
+    first = records[0]
+    if len(first.dimensions) != 2 or any(
+        (r.dimensions, r.chunk) != (first.dimensions, first.chunk) for r in records
+    ):
+        return ""
+    columns, rows = first.dimensions
+    try:
+        validate_grid(columns, rows)
+    except ValueError:
+        return ""
+    _, symbols = counts(first.file_bytes, first.block.size, first.dimensions)
+    if symbols != first.chunk.count:
+        return ""
+
+    capacity = columns * rows
+    total = (symbols + capacity - 1) // capacity
+    stride = 2 if capacity == 1 else 1
+    grids: list[tuple[int, int]] = []
+    for start, end in gaps:
+        start_grid = grid_number(start, columns, rows)
+        end_grid = grid_number(end, columns, rows)
+        if grids and start_grid <= grids[-1][1] + stride:
+            grids[-1] = (grids[-1][0], end_grid)
+        else:
+            grids.append((start_grid, end_grid))
+
+    singular = len(grids) == 1 and grids[0][0] == grids[0][1]
+    noun = "grid" if singular else "grids"
+    qualifier = (
+        " (every other grid in each range)"
+        if stride == 2 and any(a != b for a, b in grids)
+        else ""
+    )
+    return (
+        f". Scan {noun} {_format_ranges(grids)} of {total} again{qualifier}. "
+        f"Look for {first.sha256[:12]} in the caption."
+    )
+
+
 def _read_spans(spool: BinaryIO, spans: list[tuple[int, int]]) -> Iterator[bytes]:
     for offset, length in spans:
         spool.seek(offset)
@@ -294,14 +386,17 @@ def _read_spool(spool: BinaryIO, length: int) -> bytes:
 
 
 def _publish_files(
-    files: list[tuple[str, list[tuple[int, int]]]], output_dir: Path, spool: BinaryIO
+    files: list[tuple[Metadata, list[tuple[int, int]]]],
+    output_dir: Path,
+    spool: BinaryIO,
 ) -> list[Path]:
-    for name, _ in files:
-        _validate_filename(name)
-    original_names = {_filename_key(n) for n, _ in files}
+    for record, _ in files:
+        _validate_filename(record.file_name)
+    original_names = {_filename_key(r.file_name) for r, _ in files}
     used_names: set[str] = set()
     targets: list[Path] = []
-    for name, _ in files:
+    for record, _ in files:
+        name = record.file_name
         original = Path(name)
         number = 1
         key = _filename_key(name)
