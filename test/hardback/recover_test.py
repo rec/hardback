@@ -99,6 +99,29 @@ def test_rejects_conflicting_copies_of_a_data_block(tmp_path: Path) -> None:
         recover_payloads(record + [record[-1][:-1] + b"X"], tmp_path)
 
 
+def test_recovers_shuffled_data_with_interleaved_repeats(tmp_path: Path) -> None:
+    # The contiguous middle run spans more than one 64 KiB copy buffer.
+    data = b"".join(bytes([i]) * 1024 for i in range(70)) + b"tail"
+    metadata, first, *middle, last = _payloads("archive.bin", data)
+    paths = recover_payloads(
+        iter([*middle, last, middle[0], first, last, metadata]), tmp_path
+    )
+
+    assert paths == [tmp_path / "archive.bin"]
+    assert paths[0].read_bytes() == data
+
+
+def test_rejects_huge_unexpected_index(tmp_path: Path) -> None:
+    metadata, block = _payloads("archive.bin", b"data", index_bytes=16)
+    index = 2**100
+    block = index.to_bytes(16, "big", signed=True) + block[16:]
+
+    with pytest.raises(RecoveryError, match=f"Unexpected block index {index}"):
+        recover_payloads([block, metadata], tmp_path, index_bytes=16)
+
+    assert not list(tmp_path.iterdir())
+
+
 def test_rejects_data_with_wrong_digest(tmp_path: Path) -> None:
     metadata, block = _payloads("archive.bin", b"data")
 
@@ -273,8 +296,25 @@ def test_missing_declared_chapter_prevents_partial_recovery(tmp_path: Path) -> N
     assert not (tmp_path / "out").exists()
 
 
+def test_late_invalid_chapter_prevents_partial_recovery(tmp_path: Path) -> None:
+    book = tmp_path / "corrupt.epub"
+    complete = _payloads("complete.bin", b"complete")
+    corrupt = _payloads("corrupt.bin", b"corrupt")
+    _write_epub(book, [complete, corrupt], malformed=True)
+    output = tmp_path / "out"
+
+    with pytest.raises(RecoveryError, match="Invalid EPUB chapter.*qr-codes-1.xhtml"):
+        recover_epub(book, output)
+
+    assert not output.exists()
+
+
 def _write_epub(
-    epub: Path, chapters: list[list[bytes]], *, declared: int | None = None
+    epub: Path,
+    chapters: list[list[bytes]],
+    *,
+    declared: int | None = None,
+    malformed: bool = False,
 ) -> None:
     with ZipFile(epub, "w") as archive:
         archive.writestr(
@@ -300,6 +340,10 @@ def _write_epub(
                 f"EPUB/qr-codes-{number}.xhtml",
                 '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
                 + "".join(tags)
-                + "</body></html>",
+                + (
+                    "</body>"
+                    if malformed and number == len(chapters) - 1
+                    else "</body></html>"
+                ),
             )
         archive.writestr("EPUB/unreferenced.png", b"not an image")

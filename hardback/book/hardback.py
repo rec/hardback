@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from hashlib import sha256
 from pathlib import Path
 from tempfile import mkdtemp
@@ -15,7 +15,7 @@ from ..qr.qr_table import qr_table
 from ..util.chunk_sequence import chunk_sequence
 from ..util.files import require_file
 from ..util.publish import publication
-from .chunk_writer import write_chunks
+from .chunk_writer import ChunkWriter
 from .css import make_css
 from .metadata import Metadata, counts
 from .sections import source_labels, thumbnail
@@ -62,7 +62,8 @@ def write_book(spec: BookSpec, *, overwrite: bool = False) -> Path:
             else nullcontext()
         )
         labels = source_labels(spec.sources)
-        with progress as bar:
+        with progress as bar, ExitStack() as readers:
+            writers = []
             for i, (source, record, label) in enumerate(
                 zip(spec.sources, records, labels, strict=True)
             ):
@@ -76,7 +77,11 @@ def write_book(spec: BookSpec, *, overwrite: bool = False) -> Path:
                     content=record.html(qr),
                 )
                 page.add_item(style)
-                images = write_chunks(ebook, source, i, record, qr, directory, bar)
+                writer = readers.enter_context(
+                    closing(ChunkWriter(source, record, qr, directory, bar))
+                )
+                writers.append(writer)
+                images = writer.add_items(ebook, i)
                 cells = chunk_sequence(images, spec.columns, spec.rows)
                 codes = EpubHtml(
                     title="QR Codes",
@@ -86,9 +91,11 @@ def write_book(spec: BookSpec, *, overwrite: bool = False) -> Path:
                 ebook.spine.extend([ebook.add_item(page), ebook.add_item(codes)])
                 ebook.toc.append((Section(label, href=page.file_name), (page, codes)))
 
-        options = {**spec.epub_options, "raise_exceptions": True}
-        if not write_epub(temporary, ebook, options):
-            raise OSError(f"Could not write {target}")
+            options = {**spec.epub_options, "raise_exceptions": True}
+            if not write_epub(temporary, ebook, options):
+                raise OSError(f"Could not write {target}")
+            for writer in writers:
+                writer.require_complete()
         _verify(temporary, ebook)
         if overwrite:
             _check_inputs(spec, target)

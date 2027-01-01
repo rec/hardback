@@ -48,16 +48,46 @@ uv run --no-sync find hardback test -name '*.py' -exec pyupgrade --py311-plus {}
 * Print two or more grids on the intended paper and check the margins,
   row breaks and white borders. Scan each page and compare every
   recovered file with its source. Automated tests use digital images.
-* `--estimate` reports grids and symbol counts. EBookLib still holds
-  all the PNGs in memory. On macOS, running the two-grid scan test alone
-  under `/usr/bin/time -l` used about 95 MiB peak resident memory,
-  including pytest and the simulated scans. This small case does not
-  predict the maximum book size. Measure the intended workload before
-  deciding whether to split it.
+* `--estimate` reports grids and symbol counts. The writer renders one
+  QR PNG at a time when EBookLib requests it. It expects one request per
+  image in order within each source. A skipped or repeated request fails
+  the write. The EPUB items, XHTML tables and ZIP directory still take
+  memory proportional to the number of symbols.
+* Recovery reads the manifest and QR chapters incrementally. It writes
+  unique data blocks to a temporary file in arrival order, so a large
+  block index can't force a large file allocation. The block index and
+  image names still take memory. Adjacent blocks are combined into ranges
+  for verification and publication in chunks of at most 64 KiB.
 * Recovery verifies all inputs before publishing files, then publishes
   each file separately. An I/O error partway through publication can
   leave earlier verified files in the destination. Use a fresh directory
   for a retry.
+
+### Memory benchmark
+
+Run `uv run --no-sync python -m scripts.benchmark` after the locked sync
+above. The [benchmark](../scripts/benchmark.py) uses a fresh process for
+each operation. It writes 4 MiB of seeded random data as 4,096 data QR
+images and one metadata image with the default settings, then recovers
+the EPUB. A separate 64 MiB test feeds raw payloads with metadata last
+to measure recovery without image decoding. Both restores check SHA-256
+against the source outside the timed interval.
+
+One run per revision on Apple silicon, macOS, Python 3.11.7. The
+baseline used the installed package at `c2c12f5` and the new run used
+the checkout with the same dependencies. Peak resident memory includes
+the interpreter and imports. The writer runs overlapped on the same
+machine, so treat elapsed times as indicative.
+
+| Operation | Baseline peak | New peak | Baseline time | New time |
+| --- | ---: | ---: | ---: | ---: |
+| Write 4 MiB to EPUB | 107.8 MiB | 86.5 MiB | 327.159 s | 353.264 s |
+| Restore 4 MiB from EPUB | 76.0 MiB | 59.8 MiB | 6.007 s | 4.863 s |
+| Restore 64 MiB from payloads | 157.0 MiB | 68.6 MiB | 0.391 s | 0.699 s |
+
+The largest saving was 88.4 MiB on raw recovery. It cost about
+0.3 seconds of extra time and 64 MiB of temporary storage. These
+measurements don't establish a maximum book size.
 
 ## Original review of 591ccaa
 

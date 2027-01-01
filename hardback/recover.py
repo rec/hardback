@@ -4,11 +4,14 @@ import os
 import posixpath
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
+from contextlib import closing
 from hashlib import sha256
 from io import BytesIO
 from itertools import chain, pairwise
 from pathlib import Path
+from tempfile import TemporaryFile
+from typing import IO, BinaryIO
 from unicodedata import normalize
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
@@ -53,8 +56,9 @@ class RecoverCommand(BaseModel, frozen=True):
 
 def epub_payloads(epub: Path) -> Iterator[bytes]:
     """Decode the QR images referenced by the book's QR chapters."""
-    for payloads in _epub_chapters(epub):
-        yield from payloads
+    with closing(_epub_chapters(epub)) as chapters:
+        for payloads in chapters:
+            yield from payloads
 
 
 def scan_payloads(scans: Iterable[Path]) -> Iterator[bytes]:
@@ -70,12 +74,14 @@ def recover_epub(
 ) -> list[Path]:
     """Verify and restore the book's files, keeping all its source chapters."""
     _validate_widths(index_bytes, document_bytes)
-    files = [
-        f
-        for chapter in _epub_chapters(epub)
-        for f in _verify_payloads(chapter, index_bytes, document_bytes)
-    ]
-    return _publish_files(files, output_dir)
+    with TemporaryFile("w+b") as spool:
+        with closing(_epub_chapters(epub)) as chapters:
+            files = [
+                f
+                for chapter in chapters
+                for f in _verify_payloads(chapter, index_bytes, document_bytes, spool)
+            ]
+        return _publish_files(files, output_dir, spool)
 
 
 def recover_payloads(
@@ -87,8 +93,9 @@ def recover_payloads(
 ) -> list[Path]:
     """Verify unordered binary QR payloads and restore files by basename."""
     _validate_widths(index_bytes, document_bytes)
-    files = _verify_payloads(payloads, index_bytes, document_bytes)
-    return _publish_files(files, output_dir)
+    with TemporaryFile("w+b") as spool:
+        files = _verify_payloads(payloads, index_bytes, document_bytes, spool)
+        return _publish_files(files, output_dir, spool)
 
 
 def main(args: list[str] | None = None) -> None:
@@ -150,10 +157,11 @@ def _raw_payloads(paths: Iterable[Path]) -> Iterator[bytes]:
 
 
 def _verify_payloads(
-    payloads: Iterable[bytes], index_bytes: int, document_bytes: int
-) -> list[tuple[str, list[bytes]]]:
+    payloads: Iterable[bytes], index_bytes: int, document_bytes: int, spool: BinaryIO
+) -> list[tuple[str, list[tuple[int, int]]]]:
     header_size = index_bytes + document_bytes
-    groups: dict[bytes, tuple[set[bytes], dict[int, bytes]]] = {}
+    groups: dict[bytes, tuple[set[bytes], dict[int, tuple[int, int]]]] = {}
+    end = spool.seek(0, os.SEEK_END)
     for payload in payloads:
         if not header_size < len(payload) <= _MAX_PAYLOAD_SIZE:
             raise RecoveryError(f"Malformed QR payload with {len(payload)} bytes")
@@ -165,21 +173,35 @@ def _verify_payloads(
         body = payload[header_size:]
         if index == 0:
             metadata.add(body)
-        elif blocks.setdefault(index, body) != body:
-            raise RecoveryError(f"Conflicting data at index {index} for {prefix.hex()}")
+        elif index in blocks:
+            offset, length = blocks[index]
+            spool.seek(offset)
+            if length != len(body) or _read_spool(spool, length) != body:
+                raise RecoveryError(
+                    f"Conflicting data at index {index} for {prefix.hex()}"
+                )
+            spool.seek(end)
+        else:
+            # Append in arrival order. The untrusted index is only a dictionary key.
+            blocks[index] = (end, len(body))
+            end += spool.write(body)
 
     if not groups:
         raise RecoveryError("No QR payloads to recover")
     return [
         f
         for prefix, (metadata, blocks) in groups.items()
-        for f in _verify_group(prefix, metadata, blocks, header_size)
+        for f in _verify_group(prefix, metadata, blocks, header_size, spool)
     ]
 
 
 def _verify_group(
-    prefix: bytes, metadata: set[bytes], blocks: dict[int, bytes], header_size: int
-) -> Iterator[tuple[str, list[bytes]]]:
+    prefix: bytes,
+    metadata: set[bytes],
+    blocks: dict[int, tuple[int, int]],
+    header_size: int,
+    spool: BinaryIO,
+) -> Iterator[tuple[str, list[tuple[int, int]]]]:
     prefix_hex = prefix.hex()
     if not metadata:
         raise RecoveryError(f"Missing metadata at index 0 for {prefix_hex}")
@@ -208,12 +230,14 @@ def _verify_group(
     if any((r.file_bytes, r.block) != (first.file_bytes, first.block) for r in records):
         raise RecoveryError(f"Conflicting block layouts for {first.sha256}")
 
-    data_blocks = _verify_blocks(first, blocks)
+    data_blocks = _verify_blocks(first, blocks, spool)
     for record in records:
         yield record.file_name, data_blocks
 
 
-def _verify_blocks(record: Metadata, blocks: dict[int, bytes]) -> list[bytes]:
+def _verify_blocks(
+    record: Metadata, blocks: dict[int, tuple[int, int]], spool: BinaryIO
+) -> list[tuple[int, int]]:
     count, size = record.block.count, record.block.size
     file_bytes = record.file_bytes
     name = record.file_name
@@ -230,25 +254,47 @@ def _verify_blocks(record: Metadata, blocks: dict[int, bytes]) -> list[bytes]:
         ]
         raise RecoveryError(f"Missing block indices for {name!r}: {', '.join(missing)}")
 
-    digest = sha256()
-    data: list[bytes] = []
+    # Adjacent blocks in an EPUB usually form one continuous span per file.
+    spans: list[tuple[int, int]] = []
     for index in indices:
-        block = blocks[index]
+        offset, length = blocks[index]
         expected = min(size, file_bytes - (index - 1) * size)
-        if len(block) != expected:
+        if length != expected:
             raise RecoveryError(
                 f"Invalid length for block {index} of {name!r}: "
-                f"got {len(block)} bytes, expected {expected}"
+                f"got {length} bytes, expected {expected}"
             )
-        digest.update(block)
-        data.append(block)
+        if spans and sum(spans[-1]) == offset:
+            start, previous_length = spans[-1]
+            spans[-1] = (start, previous_length + length)
+        else:
+            spans.append(blocks[index])
+    digest = sha256()
+    for data in _read_spans(spool, spans):
+        digest.update(data)
     if digest.hexdigest() != record.sha256:
         raise RecoveryError(f"SHA-256 mismatch for {name!r}")
+    return spans
+
+
+def _read_spans(spool: BinaryIO, spans: list[tuple[int, int]]) -> Iterator[bytes]:
+    for offset, length in spans:
+        spool.seek(offset)
+        while length:
+            size = min(length, _COPY_BUFFER_SIZE)
+            yield _read_spool(spool, size)
+            length -= size
+
+
+def _read_spool(spool: BinaryIO, length: int) -> bytes:
+    data = spool.read(length)
+    if len(data) != length:
+        raise RecoveryError("Recovery temporary file ended prematurely")
     return data
 
 
 def _publish_files(
-    files: list[tuple[str, list[bytes]]], output_dir: Path
+    files: list[tuple[str, list[tuple[int, int]]]], output_dir: Path, spool: BinaryIO
 ) -> list[Path]:
     for name, _ in files:
         _validate_filename(name)
@@ -270,9 +316,9 @@ def _publish_files(
         targets.append(target)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    for target, (_, blocks) in zip(targets, files, strict=True):
+    for target, (_, spans) in zip(targets, files, strict=True):
         with publication(target) as temporary, temporary.open("wb") as stream:
-            stream.writelines(blocks)
+            stream.writelines(_read_spans(spool, spans))
     return targets
 
 
@@ -289,7 +335,7 @@ def _filename_key(name: str) -> str:
     return normalize("NFC", name).casefold()
 
 
-def _epub_chapters(epub: Path) -> Iterator[list[bytes]]:
+def _epub_chapters(epub: Path) -> Generator[Iterator[bytes], None, None]:
     require_file(epub)
     try:
         with ZipFile(epub) as archive:
@@ -300,7 +346,8 @@ def _epub_chapters(epub: Path) -> Iterator[list[bytes]]:
             if not chapters:
                 raise RecoveryError(f"No Hardback QR chapters found in {epub}")
             for chapter in chapters:
-                yield _chapter_payloads(archive, chapter)
+                with closing(_chapter_payloads(archive, chapter)) as payloads:
+                    yield payloads
     except BadZipFile as error:
         raise RecoveryError(f"Invalid EPUB {epub}: {error}") from error
 
@@ -313,14 +360,19 @@ def _manifest_chapters(archive: ZipFile) -> list[ZipInfo]:
         if root is None:
             raise RecoveryError("Missing EPUB rootfile")
         path = root.attrib["full-path"]
-        package = ElementTree.fromstring(archive.read(path))
         directory = posixpath.dirname(path)
         chapters = []
-        for item in package.findall("{*}manifest/{*}item"):
-            href = unquote(item.attrib["href"])
-            if _QR_CHAPTER.fullmatch(posixpath.basename(href)):
-                name = posixpath.normpath(posixpath.join(directory, href))
-                chapters.append(archive.getinfo(name))
+        with archive.open(path) as stream:
+            for elements in _xml_elements(stream):
+                if (
+                    len(elements) == 3
+                    and elements[1].tag.rsplit("}", 1)[-1] == "manifest"
+                    and elements[2].tag.rsplit("}", 1)[-1] == "item"
+                ):
+                    href = unquote(elements[2].attrib["href"])
+                    if _QR_CHAPTER.fullmatch(posixpath.basename(href)):
+                        name = posixpath.normpath(posixpath.join(directory, href))
+                        chapters.append(archive.getinfo(name))
     except (ElementTree.ParseError, KeyError) as error:
         raise RecoveryError(f"Incomplete EPUB manifest or chapter: {error}") from error
     available = {
@@ -331,46 +383,67 @@ def _manifest_chapters(archive: ZipFile) -> list[ZipInfo]:
     return chapters
 
 
-def _chapter_payloads(archive: ZipFile, chapter: ZipInfo) -> list[bytes]:
+def _chapter_payloads(
+    archive: ZipFile, chapter: ZipInfo
+) -> Generator[bytes, None, None]:
+    paths: set[str] = set()
+    directory = posixpath.dirname(chapter.filename)
     try:
-        root = ElementTree.fromstring(archive.read(chapter))
+        with archive.open(chapter) as stream:
+            for elements in _xml_elements(stream):
+                element = elements[-1]
+                if element.tag != _XHTML_IMAGE:
+                    continue
+                source = element.get("src", "")
+                if source == "empty.png":
+                    # Early books used a blank PNG to fill unused table cells.
+                    continue
+                path = _chapter_image_path(source, directory, chapter.filename)
+                if path in paths:
+                    continue
+                paths.add(path)
+                try:
+                    encoded = archive.read(path)
+                except KeyError as error:
+                    raise RecoveryError(f"Missing QR image {path!r} in EPUB") from error
+                with BytesIO(encoded) as buffer, Image.open(buffer) as symbol:
+                    yield from _decode_image(symbol, path)
     except ElementTree.ParseError as error:
         raise RecoveryError(
             f"Invalid EPUB chapter {chapter.filename}: {error}"
         ) from error
-    paths: set[str] = set()
-    payloads: list[bytes] = []
-    for image in root.iter(_XHTML_IMAGE):
-        source = image.get("src", "")
-        if source == "empty.png":
-            # Early Hardback EPUBs used a blank PNG to fill unused table cells.
-            continue
-        url = urlsplit(source)
-        reference = unquote(url.path)
-        directory = posixpath.dirname(chapter.filename)
-        path = posixpath.normpath(posixpath.join(directory, reference))
-        if (
-            url.scheme
-            or url.netloc
-            or not reference
-            or reference.startswith("/")
-            or "\\" in reference
-            or path == ".."
-            or path.startswith("../")
-        ):
-            raise RecoveryError(
-                f"Invalid QR image reference {source!r} in {chapter.filename}"
-            )
-        if path in paths:
-            continue
-        paths.add(path)
-        try:
-            encoded = archive.read(path)
-        except KeyError as error:
-            raise RecoveryError(f"Missing QR image {path!r} in EPUB") from error
-        with BytesIO(encoded) as buffer, Image.open(buffer) as symbol:
-            payloads.extend(_decode_image(symbol, path))
-    return payloads
+    except BadZipFile as error:
+        raise RecoveryError(f"Invalid EPUB {archive.filename}: {error}") from error
+
+
+def _xml_elements(stream: IO[bytes]) -> Iterator[tuple[ElementTree.Element, ...]]:
+    """Yield the path to each opening tag and release completed subtrees."""
+    elements: list[ElementTree.Element] = []
+    for event, element in ElementTree.iterparse(stream, ("start", "end")):
+        if event == "start":
+            elements.append(element)
+            yield tuple(elements)
+        else:
+            elements.pop()
+            if elements:
+                elements[-1].remove(element)
+
+
+def _chapter_image_path(source: str, directory: str, chapter: str) -> str:
+    url = urlsplit(source)
+    reference = unquote(url.path)
+    path = posixpath.normpath(posixpath.join(directory, reference))
+    if (
+        url.scheme
+        or url.netloc
+        or not reference
+        or reference.startswith("/")
+        or "\\" in reference
+        or path == ".."
+        or path.startswith("../")
+    ):
+        raise RecoveryError(f"Invalid QR image reference {source!r} in {chapter}")
+    return path
 
 
 def _decode_image(image: Image.Image, name: str) -> Iterator[bytes]:
@@ -384,6 +457,7 @@ def _decode_image(image: Image.Image, name: str) -> Iterator[bytes]:
 
 
 _MAX_PAYLOAD_SIZE = 2953  # QR version 40, error correction L, byte mode.
+_COPY_BUFFER_SIZE = 64 * 1024
 _QR_CHAPTER = re.compile(r"(?:qr-codes-[0-9]+|full_chapter_[0-9]+|chapter2)\.xhtml")
 _WINDOWS_DEVICE = re.compile(
     r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]", re.I

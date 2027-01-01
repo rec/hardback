@@ -1,6 +1,6 @@
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 
@@ -9,7 +9,9 @@ def require_file(path: Path) -> None:
         raise ValueError(f"Expected a regular file: {path}")
 
 
-def file_blocks(filename: Path, block_size: int = 65536) -> Iterator[bytes]:
+def file_blocks(
+    filename: Path, block_size: int = 65536
+) -> Generator[bytes, None, None]:
     # A FIFO substituted after the initial stat must not block opening.
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(filename, flags), "rb") as stream:

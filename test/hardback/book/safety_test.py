@@ -1,17 +1,22 @@
+from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import BadZipFile, ZipFile
 
 import pytest
 from ebooklib.book import EpubBook
+from ebooklib.writer import write_epub
 
+from hardback.book import chunk_writer
 from hardback.book.hardback import write_book
 from hardback.book.metadata import Metadata
 from hardback.data.book import Book
 from hardback.data.spec import BookSpec
 from hardback.main import main
 from hardback.qr.qr import QR
+from hardback.qr.write import png_bytes
 from hardback.recover import recover_epub
+from hardback.util.files import file_blocks
 
 
 @pytest.fixture
@@ -124,8 +129,66 @@ def test_source_changed_after_hashing(spec: BookSpec, replacement: bytes) -> Non
     assert not spec.destination.exists()
 
 
+def test_empty_source_growth_is_rejected(spec: BookSpec) -> None:
+    source = spec.sources[0]
+    source.write_bytes(b"")
+
+    def grow(path: Path, ebook: EpubBook, options: dict[str, object]) -> bool:
+        source.write_bytes(b"new")
+        return write_epub(path, ebook, options)
+
+    with patch("hardback.book.hardback.write_epub", side_effect=grow):
+        with pytest.raises(ValueError, match="grew during backup"):
+            write_book(spec)
+    assert not spec.destination.exists()
+
+
+def test_qr_images_render_only_during_epub_write(spec: BookSpec) -> None:
+    with patch.object(chunk_writer, "png_bytes", wraps=png_bytes) as render:
+
+        def write(path: Path, ebook: EpubBook, options: dict[str, object]) -> bool:
+            render.assert_not_called()
+            return write_epub(path, ebook, options)
+
+        with patch("hardback.book.hardback.write_epub", side_effect=write):
+            write_book(spec)
+        assert render.call_count == 2
+
+
+def test_writer_must_request_qr_images(spec: BookSpec) -> None:
+    with patch("hardback.book.hardback.write_epub", return_value=True):
+        with pytest.raises(ValueError, match="skipped QR images"):
+            write_book(spec)
+    assert not spec.destination.exists()
+
+
+def test_source_reader_closes_on_render_failure(spec: BookSpec) -> None:
+    spec.sources[0].write_bytes(b"a" * 2048)
+    closed = False
+
+    def read_blocks(source: Path, block_size: int) -> Generator[bytes, None, None]:
+        nonlocal closed
+        try:
+            yield from file_blocks(source, block_size)
+        finally:
+            closed = True
+
+    def fail(qr: QR, index: int, document: bytes, block: bytes) -> bytes:
+        if index == 1:
+            raise ValueError("broken")
+        return png_bytes(qr, index, document, block)
+
+    with (
+        patch.object(chunk_writer, "file_blocks", side_effect=read_blocks),
+        patch.object(chunk_writer, "png_bytes", side_effect=fail),
+    ):
+        with pytest.raises(ValueError, match="broken"):
+            write_book(spec)
+    assert closed
+    assert not spec.destination.exists()
+
+
 def test_concurrent_publication_cannot_clobber_a_winner(spec: BookSpec) -> None:
-    from ebooklib.writer import write_epub
 
     def competing_writer(
         path: Path, ebook: EpubBook, options: dict[str, object]
@@ -141,8 +204,6 @@ def test_concurrent_publication_cannot_clobber_a_winner(spec: BookSpec) -> None:
 
 
 def test_interleaved_writers_isolate_images(spec: BookSpec, tmp_path: Path) -> None:
-    from hardback.qr.write import png_bytes
-
     sentinel = tmp_path / "0-0.png"
     sentinel.write_bytes(b"keep")
     other = tmp_path / "second.bin"

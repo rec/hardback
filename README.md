@@ -54,9 +54,9 @@ several files need to represent the same instant, make a snapshot first.
 Try `--estimate` before printing a large archive. It counts QR symbols
 and grids without writing the book. Each source starts a new grid. There
 are also navigation, metadata and optional preview pages. At the default
-settings even 1 MiB takes over a thousand symbols. The writer holds the
-images in memory and the reader holds the recovered data until verification
-finishes. Split large collections into manageable books.
+settings even 1 MiB takes over a thousand symbols. Hardback generates
+one QR image at a time as it writes the EPUB. The page layout and the
+list of images still grow with the number of symbols.
 
 ### Specifications
 
@@ -128,8 +128,13 @@ to text can lose bytes. You can supply the scans in any order and repeat
 a page. Leave out pages containing only text or illustrations.
 
 Hardback reports missing indices, conflicting blocks, incorrect lengths
-and digest mismatches. It verifies all the files it finds before writing
-any of them. A scan set can't tell you that an entire source is absent.
+and digest mismatches. It saves decoded blocks in a temporary file and
+verifies all the files it finds before publishing any of them. Allow
+space in the system temporary directory for the data you're restoring
+in addition to space for the restored files. Hardback removes the
+temporary file on success or error.
+
+A scan set can't tell you that an entire source is absent.
 Compare the recovered list with the table of contents.
 
 Only basenames are stored in the QR metadata. Two files called
