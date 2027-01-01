@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+            checks: true
+          - os: macos-latest
+            python: "3.11"
+          - os: windows-latest
+            python: "3.11"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - name: Install locked dependencies and Hardback
+        run: uv sync --locked --no-editable
+      - name: Run tests
+        if: ${{ !matrix.checks }}
+        run: uv run --no-sync pytest
+      - name: Run tests with coverage
+        if: matrix.checks
+        run: uv run --no-sync coverage run -m pytest
+      - name: Report coverage
+        if: matrix.checks
+        run: uv run --no-sync coverage report
+      - name: Lint
+        if: matrix.checks
+        run: uv run --no-sync ruff check --select B,E,F,I hardback test
+      - name: Check formatting
+        if: matrix.checks
+        run: uv run --no-sync ruff format --check hardback test
+      - name: Type-check
+        if: matrix.checks
+        run: uv run --no-sync ty check hardback
+      - name: Run pyupgrade
+        if: matrix.checks
+        run: uv run --no-sync find hardback test -name '*.py' -exec pyupgrade --py311-plus {} +

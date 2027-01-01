@@ -3,17 +3,24 @@ name = "hardback"
 version = "0.10.0"
 description = "📓 hard-copy backup of digital data 📓"
 authors = [{ name = "Tom Ritchford", email = "tom@swirly.com" }]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 readme = "README.md"
 license = "MIT"
-classifiers = ["Programming Language :: Python :: 3", "Programming Language :: Python :: 3.10", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Programming Language :: Python :: 3.14", "Programming Language :: Python :: 3.15"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
 dependencies = [
     "ebooklib>=0.21",
-    "pillow>=12.3",
+    "pillow>=13",
     "progress",
+    "pydantic>=2.11",
     "pyyaml",
     "segno",
-    "pydantic>=2.11",
     "tyro>=1.0.17",
     "zxing-cpp>=3.2.3",
 ]
@@ -45,10 +52,8 @@ fail_under = 58
 skip_covered = true
 exclude_lines = ["pragma: no cover", "if False:", "if __name__ == .__main__.:", "raise NotImplementedError"]
 
-
 [tool.hatch.build]
 exclude = ["hardback/shakespeare.txt"]
-
 
 [build-system]
 requires = ["hatchling"]
