@@ -8,13 +8,10 @@ readme = "README.md"
 license = "MIT"
 classifiers = ["Programming Language :: Python :: 3", "Programming Language :: Python :: 3.10", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Programming Language :: Python :: 3.14", "Programming Language :: Python :: 3.15"]
 dependencies = [
-    "ebooklib",
+    "ebooklib>=0.21",
     "attrs",
-    "cfgs",
-    "import-all",
-    "pillow",
+    "pillow>=12.3",
     "progress",
-    "pypng",
     "pyyaml",
     "segno",
 ]
@@ -24,32 +21,28 @@ dev = [
     "coverage",
     "import-all",
     "pytest",
+    "pytest-regressions",
     "pyfakefs",
     "pyupgrade>=3.21.2",
     "ruff>=0.14.14",
     "ty>=0.0.14",
 ]
 
-[tool.ruff]
+[tool.ruff.lint]
+select = ["B", "E", "F", "I"]
+
 [tool.coverage.run]
 branch = true
-source = "hardback"
+source = ["hardback"]
 
 [tool.coverage.report]
-fail_under = "58"
+fail_under = 58
 skip_covered = true
 exclude_lines = ["pragma: no cover", "if False:", "if __name__ == .__main__.:", "raise NotImplementedError"]
 
 
-[tool.poetry]
-name = "hardback"
-version = "0.1.0"
-description = "📓 Hardcopy backups of digital data 📓"
-authors = ["Tom Ritchford <tom@swirly.com>"]
-readme = "README.md"
-
-[tool.poetry.dependencies]
-python = ">=3.10"
+[tool.hatch.build]
+exclude = ["hardback/shakespeare.txt"]
 
 
 [build-system]

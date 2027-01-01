@@ -14,7 +14,6 @@ from hardback.data.cover import (
     _text_width,
     _wrap_text,
 )
-from test.hardback import skip_tests
 
 BASE = Path(__file__).parent
 COVER_IMAGE = BASE / "laser.png"
@@ -22,9 +21,9 @@ COVER_RESULT = BASE / "cover_result.png"
 COVER = Cover(title="Test", image=str(COVER_IMAGE))
 
 
-def _has_dark_pixels(image, box):
+def _has_dark_pixels(image: Image.Image, box: tuple[int, int, int, int]) -> bool:
     crop = image.crop(box).convert("L")
-    return min(crop.getdata()) < 200
+    return min(crop.get_flattened_data()) < 200
 
 
 class CoverTest(unittest.TestCase):
@@ -81,7 +80,9 @@ class CoverTest(unittest.TestCase):
             alpha = source.convert("RGBA").getchannel("A")
         for size in (alpha.size, (128, 128)):
             with self.subTest(size=size):
-                expected = ImageOps.invert(alpha.resize(size, Image.BOX)).convert("RGB")
+                expected = ImageOps.invert(
+                    alpha.resize(size, Image.Resampling.BOX)
+                ).convert("RGB")
                 actual = Cover(image=str(path), margin=[0, 0], size=list(size)).render()
                 self.assertEqual(actual.tobytes(), expected.tobytes())
 
@@ -168,7 +169,8 @@ class CoverTest(unittest.TestCase):
     def test_long_title_wraps_within_margins(self):
         margin_x, margin_y = 75, 50
         titles = [
-            "A Very Long Book Title That Would Otherwise Be Cut Off On Both Left And Right Sides Of The Cover",
+            "A Very Long Book Title That Would Otherwise Be Cut Off "
+            "On Both Left And Right Sides Of The Cover",
             "2026_12_29_full_system_archive_without_any_spaces_whatsoever_backup_v1.tar.gz",
             "X" * 80,
             " ".join(["LongTitleWord"] * 60),
@@ -182,7 +184,7 @@ class CoverTest(unittest.TestCase):
                     margin=[margin_x, margin_y],
                 ).render()
                 w, h = rendered.size
-                # Left and right margins must remain pure white (no horizontal clipping).
+                # White side margins show the title was not clipped.
                 self.assertFalse(_has_dark_pixels(rendered, (0, 0, margin_x - 1, h)))
                 self.assertFalse(
                     _has_dark_pixels(rendered, (w - margin_x + 1, 0, w, h))
@@ -242,7 +244,6 @@ class CoverTest(unittest.TestCase):
         with self.assertRaises(OSError):
             Font(name="/nonexistent/missing.ttf", size=12).create()
 
-    @skip_tests.travis
     @unittest.skipUnless(
         Path(DEFAULT_FONT).exists(), f"Requires {DEFAULT_FONT} for exact pixel test"
     )

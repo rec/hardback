@@ -90,7 +90,7 @@ class HardbackrTest(FakeTestCase):
             self.assertEqual(rendered.size, (1600, 2560))
             # Rendered title ink appears in the upper region above the image.
             top_band = rendered.crop((75, 50, 1525, 600)).convert("L")
-            self.assertLess(min(top_band.getdata()), 200)
+            self.assertLess(top_band.getextrema()[0], 200)
 
     def test_write_passes_options_dict_and_counts_metadata_blocks(self):
         desc = Hardback(

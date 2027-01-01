@@ -155,7 +155,7 @@ def _title_layer(title, font, width):
     block_height = len(lines) * height + (len(lines) - 1) * gap
     layer = Image.new("RGBA", (w, block_height))
     draw = ImageDraw.Draw(layer)
-    for i, (line, (left, _, right, _)) in enumerate(zip(lines, boxes)):
+    for i, (line, (left, _, right, _)) in enumerate(zip(lines, boxes, strict=True)):
         x = (w - (right - left)) // 2
         # Preserve the original placement of single lines that already fit.
         if len(lines) > 1 or x + left < 0 or x + right > w:
@@ -225,6 +225,7 @@ class Cover:
             placed, total_height, widest = measure(font)
 
         return font, placed, total_height
+
     def render_matrix(self, paths):
         image = Image.new("RGB", self.size, "white")
         rows = math.ceil(math.sqrt(len(paths)))
@@ -283,7 +284,7 @@ class Cover:
                 ratio = min(max_width / source.width, max_image_height / source.height)
                 new_size = [max(1, round(ratio * i)) for i in source.size]
                 # Expand palette transparency before resampling the image.
-                cimage = source.convert("RGBA").resize(new_size, Image.BOX)
+                cimage = source.convert("RGBA").resize(new_size, Image.Resampling.BOX)
             img_x = (self.size[0] - new_size[0]) // 2
 
             def run_image(y, cimage=cimage, img_x=img_x):
