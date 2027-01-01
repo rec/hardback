@@ -183,10 +183,15 @@ gives two references to the same position, and after exhaustion even the
 first result points past the end. Iterating over each source with its
 metadata would remove that trap and the parallel indexing.
 
-### Separate user choices from derived values
+### Use Pydantic for the data models
 
-The nested data classes and per-instance collection factories are useful.
-But the constructor fills in the caller's title, cover, identifier,
+Replace the existing `attrs` classes (`attr.dataclass` and `attr.s`) with
+Pydantic `BaseModel` subclasses wherever we keep a data model. Prefer
+frozen models. Keep the nested book and QR settings and give each spec
+its own collections. Remove the `attrs` dependency once the last caller
+and test have moved over.
+
+The writer currently fills in the caller's title, cover, identifier,
 output path and QR fields. Reusing the spec with another source can keep
 the previous book's identity and destination. Resolve defaults on a fresh
 object. Keep the original choices available.
@@ -195,9 +200,11 @@ object. Keep the original choices available.
 exceptions and sometimes stores invalid input unchanged. Quoted
 `"false"` becomes true, a scalar `sources` string becomes a list of
 characters, and assigning QR fields bypasses the construction-time
-validators. Validate nested fields once, report the offending field path
-and apply the same rules to Python, JSON and YAML. Replace untyped
-metadata dictionaries with a typed record shared by both renderers.
+validators. Replace this recursive conversion with Pydantic validation
+and serialization. Reject unknown fields, report the offending field
+path and apply the same rules to Python, JSON and YAML. Use one metadata
+model for the printed page and the QR payload. Test existing specs and
+encoded metadata before changing how either is serialized.
 
 Prefer `error_correction` to `error`, `epub_options` to `options` and
 `columns` and `rows` to a positional pair in Python. Use `metadata`
@@ -205,7 +212,12 @@ instead of `metadatas`. Keep the external spelling stable until there is
 a migration plan. Make path handling consistent. For example, `qr.write`
 treats a `Path` as an open stream and expects a stream to have a name.
 
-### Clarify the command line
+### Use Tyro for all command-line interfaces
+
+Define each command as a Pydantic model and use `tyro` to parse its
+arguments. Have the book command load the specification and call
+`write_book(spec)`. Test that the documented invocations still work and
+that the help explains which files will be archived.
 
 Every positional JSON or YAML file is treated as a specification. An
 empty JSON object alongside another source can silently disappear from
@@ -251,14 +263,34 @@ specification, including local paths, on every run.
   thumbnail example. Include a short recovery guide in the book itself.
   The README and the historical example in `UPDATES.rst` link to
   `master`, which is absent on origin.
-* Align the declared Python versions with the locked environment.
-  Travis targets 3.6 and 3.9 and installs missing requirements files.
-  Poetry still says 0.1.0 while the project declares 0.10.0. Check
-  whether `cfgs`, `pypng` and the 5.4 MiB Shakespeare text belong in
-  the distribution. Only the tests import `import_all`.
+* Check whether `cfgs`, `pypng` and the 5.4 MiB Shakespeare text belong
+  in the distribution. Only the tests import `import_all`.
 * Replace platform-specific test assumptions about `/tmp/PHOTO.JPG`
   and `a&b<tag>.txt`. Test XML escaping independently of Windows
   filename restrictions. Coordinate CI and coverage work with PR #36.
+
+### Use the same development tools locally and in CI
+
+Remove Travis CI entirely, including `.travis.yml`, the Travis-only
+decorator in the cover tests and its helper in `test/hardback/skip_tests.py`.
+
+Use `uv` for dependency management, environments and running checks.
+Remove `poetry.lock` and all `[tool.poetry]` sections. Keep project
+metadata in `[project]` and commit `uv.lock` as the sole lockfile.
+Check that the locked environment installs on each supported Python
+version.
+
+Keep pytest, Ruff, pyupgrade and ty in the `dev` dependency group.
+Run pytest, lint with Ruff's B, E, F and I rules, format with Ruff and
+type-check `hardback` with ty. Run pyupgrade on `hardback` and `test`
+using the Python version in `.python-version`, currently `--py310-plus`.
+
+Add [pytest-regressions](https://pytest-regressions.readthedocs.io/en/latest/overview.html)
+to the same group. Use `file_regression` for multiline output such as
+the QR tables in `test/hardback/qr/qr_table_test.py` and `data_regression`
+for structured metadata with a fixed timestamp. Review and commit the
+expected files. Keep the byte-for-byte recovery check independent of
+these fixtures.
 
 ### Checks run on macOS
 
