@@ -235,6 +235,13 @@ specification, including local paths, on every run.
 
 ## Installation, documentation and checks
 
+* **Review the locked image dependencies before processing untrusted
+  images.** At review time [Dependabot](https://github.com/rec/hardback/security/dependabot)
+  listed 55 open alerts for `uv.lock`. All four marked critical
+  (#25, #34, #49 and #59 in Dependabot) concern Pillow, which Hardback
+  uses for covers and thumbnails. These counts describe the lockfile.
+  I did not establish which affected operations Hardback reaches.
+  Triage those four first and rerun the image tests after updating.
 * **The wheel lacks both stylesheets.** `book/css.py` searches above
   the package for `css/default.css` and `css/nav.css`. Package the
   resources and test a wheel installed outside the checkout. Even a
